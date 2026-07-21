@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Soft Player</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0c11;
+      --panel: #141925;
+      --text: #eef2ff;
+      --muted: #9aa6bf;
+      --line: #2a3142;
+      --accent: #3ddc84;
+      --accent2: #5aa8ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(900px 500px at 50% -10%, #1a2438, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 16px 14px 28px; }
+    h1 { margin: 0 0 4px; font-size: 1.15rem; }
+    .sub { color: var(--muted); margin-bottom: 12px; font-size: .9rem; }
+    .topnav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .topnav a {
+      color: var(--muted); text-decoration: none; border: 1px solid var(--line);
+      border-radius: 999px; padding: 6px 10px; font-size: .86rem;
+    }
+    .topnav a:hover { color: var(--text); border-color: var(--accent); }
+
+    .player-shell {
+      position: relative;
+      width: min(100%, 420px);
+      margin: 0 auto 12px;
+      background: #000;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      box-shadow: 0 10px 40px rgba(0,0,0,.35);
+    }
+    video {
+      display: block; width: 100%; max-height: 70vh; background: #000;
+      aspect-ratio: 9 / 16; object-fit: contain;
+    }
+    video::cue {
+      color: #00ff66;
+      background: transparent;
+      text-shadow:
+        0 0 2px #000, 0 0 3px #000,
+        1px 1px 2px #000, -1px -1px 2px #000,
+        1px -1px 2px #000, -1px 1px 2px #000;
+      font-size: 1.05em; line-height: 1.25;
+    }
+
+    .panel {
+      background: color-mix(in srgb, var(--panel) 94%, black);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .toolbar, .navrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .toolbar { margin-bottom: 8px; }
+    button, a.btn, select, label.chip {
+      appearance: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: #10141d; color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 12px;
+      text-decoration: none;
+      cursor: pointer;
+      font-size: .92rem;
+      min-height: 38px;
+    }
+    button.primary, a.btn.primary { border-color: var(--accent); background: #12241b; }
+    button:hover, a.btn:hover, select:hover { border-color: var(--accent); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .chip input { accent-color: var(--accent); }
+    .now { font-size: .95rem; margin: 8px 0 2px; }
+    .now strong { color: var(--accent); }
+    .status { color: var(--muted); font-size: .84rem; white-space: pre-wrap; word-break: break-all; }
+
+    .playlist-title {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 8px; font-weight: 600;
+    }
+    .playlist { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    @media (min-width: 700px) { .playlist { grid-template-columns: 1fr 1fr; } }
+    .item {
+      display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+      border: 1px solid var(--line); background: #10141d; border-radius: 12px; padding: 10px;
+    }
+    .item.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+    .item .meta { color: var(--muted); font-size: .84rem; margin-top: 3px; }
+    .item .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .item .actions a, .item .actions button { padding: 7px 10px; min-height: 34px; font-size: .85rem; }
+    .error, .ok {
+      border-radius: 10px; padding: 10px 12px; font-size: .9rem; margin-bottom: 10px; display: none;
+    }
+    .error { color: #ffb4b4; background: #2a1518; border: 1px solid #5a2a32; }
+    .ok { color: #b7ffd3; background: #13271c; border: 1px solid #27563a; }
+    .error.show, .ok.show { display: block; }
+    .hint { color: var(--muted); font-size: .84rem; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topnav">
+      <a href="../library/">剧库 A–Z</a>
+      <a href="../library/?only=playable">仅可播放</a>
+    </div>
+    <h1 id="pageTitle">Soft Player</h1>
+    <div class="sub">通用播放组件 · 通过 <code>?id=slug</code> 切换剧目 · 选集在底部</div>
+
+    <div class="error" id="errBox"></div>
+    <div class="ok" id="okBox"></div>
+
+    <div class="player-shell" id="playerShell">
+      <video id="player" controls playsinline preload="metadata"></video>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <button class="primary" id="btnPlay" type="button">播放/暂停</button>
+        <button id="btnPrev" type="button">上一集</button>
+        <button id="btnNext" type="button">下一集</button>
+        <button id="btnFs" type="button">全屏</button>
+        <label for="speed">倍速</label>
+        <select id="speed">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="1.75">1.75×</option>
+          <option value="2">2×</option>
+          <option value="2.5">2.5×</option>
+          <option value="3">3×</option>
+        </select>
+        <label for="modeSelect">模式</label>
+        <select id="modeSelect">
+          <option value="soft" selected>合集 soft（有字幕）</option>
+          <option value="raw">单集原片（无字幕）</option>
+        </select>
+        <label class="chip"><input id="toggleSubs" type="checkbox" checked /> 字幕</label>
+        <label class="chip"><input id="autoNext" type="checkbox" checked /> 自动下一集</label>
+      </div>
+
+      <div class="navrow" style="margin-bottom:8px">
+        <a class="btn" id="openDrive" href="#" target="_blank" rel="noopener">Drive 打开</a>
+        <a class="btn" id="dlVideo" href="#" download>下载本集视频</a>
+        <a class="btn" id="dlVtt" href="#" download>下载本集 VTT</a>
+        <a class="btn" id="dlSrt" href="#" download>下载本集 SRT</a>
+        <a class="btn" id="dlZipBatch" href="#" download>下载本集 ZIP</a>
+        <a class="btn primary" id="dlZipAll" href="#" download>下载全集 ZIP</a>
+      </div>
+
+      <div class="now">正在播放：<strong id="nowTitle">-</strong> <span id="nowMeta" style="color:var(--muted)"></span></div>
+      <div class="status" id="status">加载中…</div>
+    </div>
+
+    <div class="panel">
+      <div class="playlist-title">
+        <span>播放列表</span>
+        <span class="hint" id="listCount"></span>
+      </div>
+      <div class="playlist" id="playlist"></div>
+      <div class="hint" style="margin-top:10px">
+        快捷键：空格播放 · N/P 下/上一集 · F 全屏 · S 字幕 · [ / ] 调速 · 1–9 跳转<br>
+        示例：<code>/play/?id=the-devil-s-little-prince-is-hiding-again</code>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const titleId = params.get('id') || params.get('slug') || '';
+    const batchParam = params.get('batch') || params.get('ep') || '';
+
+    const player = document.getElementById('player');
+    const playerShell = document.getElementById('playerShell');
+    const playlistEl = document.getElementById('playlist');
+    const statusEl = document.getElementById('status');
+    const errBox = document.getElementById('errBox');
+    const okBox = document.getElementById('okBox');
+    const nowTitle = document.getElementById('nowTitle');
+    const nowMeta = document.getElementById('nowMeta');
+    const listCount = document.getElementById('listCount');
+    const pageTitle = document.getElementById('pageTitle');
+
+    const openDrive = document.getElementById('openDrive');
+    const dlVideo = document.getElementById('dlVideo');
+    const dlVtt = document.getElementById('dlVtt');
+    const dlSrt = document.getElementById('dlSrt');
+    const dlZipBatch = document.getElementById('dlZipBatch');
+    const dlZipAll = document.getElementById('dlZipAll');
+
+    const speedEl = document.getElementById('speed');
+    const toggleSubs = document.getElementById('toggleSubs');
+    const autoNext = document.getElementById('autoNext');
+    const btnPlay = document.getElementById('btnPlay');
+    const btnPrev = document.getElementById('btnPrev');
+    const btnNext = document.getElementById('btnNext');
+    const btnFs = document.getElementById('btnFs');
+
+    let catalog = null;
+    let softBatches = [];
+    let rawEpisodes = [];
+    let batches = [];
+    let idx = 0;
+    let mode = (params.get("mode") || "soft");
+    const rootBase = new URL('../', location.href); // delivery-soft root
+
+    function asset(path) {
+      if (!path) return '#';
+      if (/^https?:\/\//i.test(path)) return path;
+      return new URL(path.replace(/^\//, ''), rootBase).href;
+    }
+    function setStatus(t) { statusEl.textContent = t; }
+    function setError(t) {
+      if (!t) { errBox.classList.remove('show'); errBox.textContent=''; return; }
+      errBox.textContent = t; errBox.classList.add('show'); okBox.classList.remove('show');
+    }
+    function setOk(t) {
+      if (!t) { okBox.classList.remove('show'); okBox.textContent=''; return; }
+      okBox.textContent = t; okBox.classList.add('show');
+    }
+    function clearTracks() { [...player.querySelectorAll('track')].forEach(t => t.remove()); }
+    function applySubs() {
+      const show = toggleSubs.checked;
+      requestAnimationFrame(() => { for (const t of player.textTracks) t.mode = show ? 'showing' : 'hidden'; });
+    }
+    function applySpeed() {
+      player.playbackRate = parseFloat(speedEl.value || '1') || 1;
+      localStorage.setItem('soft-player-speed', speedEl.value);
+    }
+
+    function renderPlaylist() {
+      playlistEl.innerHTML = '';
+      batches.forEach((b, i) => {
+        const row = document.createElement('div');
+        row.className = 'item' + (i === idx ? ' active' : '');
+        const v = asset(b.video);
+        const t = asset(b.vtt);
+        const z = asset(b.zip || '');
+        row.innerHTML = `
+          <div>
+            <div><strong>${i + 1}. ${b.title || b.id}</strong></div>
+            <div class="meta">${b.meta || b.id || ''}</div>
+          </div>
+          <div class="actions">
+            <button type="button" data-i="${i}">播放</button>
+            <a class="btn" href="${v}" download>视频</a>
+            <a class="btn" href="${t}" download>字幕</a>
+            ${b.zip ? `<a class="btn" href="${z}" download>ZIP</a>` : ''}
+          </div>`;
+        row.querySelector('button').onclick = () => selectIndex(i, {autoplay:true});
+        playlistEl.appendChild(row);
+      });
+      listCount.textContent = `${batches.length} 段`;
+    }
+
+    async function headOk(url) {
+      try {
+        const r = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+        if (r.ok) return true;
+      } catch (_) {}
+      try {
+        const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1' }, cache: 'no-store' });
+        return r.ok || r.status === 206;
+      } catch (_) { return false; }
+    }
+
+    async function selectIndex(i, {autoplay=false} = {}) {
+      if (i < 0 || i >= batches.length) return;
+      idx = i;
+      const b = batches[i];
+      const isRaw = (b.mode === 'raw') || mode === 'raw' || !b.vtt;
+      localStorage.setItem(`soft-player-batch:${titleId}`, b.id);
+      // keep URL shareable
+      const usp = new URLSearchParams(location.search);
+      usp.set('id', titleId);
+      usp.set('mode', isRaw ? 'raw' : 'soft');
+      usp.set('batch', b.id);
+      history.replaceState(null, '', `${location.pathname}?${usp.toString()}`);
+
+      setError('');
+      renderPlaylist();
+      nowTitle.textContent = b.title || b.id;
+      nowMeta.textContent = b.meta || '';
+      const videoUrl = asset(b.video || b.stream || '');
+      const vttUrl = b.vtt ? asset(b.vtt) : '';
+      const srtUrl = b.srt ? asset(b.srt) : '';
+      const zipUrl = b.zip ? asset(b.zip) : '';
+
+      let vOk = true, tOk = true;
+      if (isRaw) {
+        // Drive raw stream may not support HEAD from browser; don't block UI
+        vOk = !!videoUrl;
+        tOk = true;
+        setOk('原片模式：Google Drive 单集（无字幕轨）');
+      } else {
+        [vOk, tOk] = await Promise.all([headOk(videoUrl), headOk(vttUrl)]);
+        if (!vOk) setError(`视频不可访问: ${videoUrl}`);
+        else if (!tOk) setError(`字幕不可访问: ${vttUrl}`);
+        else setOk('资源可用：视频 + 字幕');
+      }
+
+      clearTracks();
+      player.pause();
+      player.removeAttribute('src');
+      while (player.firstChild) player.removeChild(player.firstChild);
+
+      player.src = videoUrl;
+      if (!isRaw && vttUrl) {
+        const track = document.createElement('track');
+        track.kind = 'subtitles'; track.label = '中文'; track.srclang = 'zh';
+        track.src = vttUrl; track.default = true;
+        player.appendChild(track);
+        if (toggleSubs) toggleSubs.disabled = false;
+      } else {
+        if (toggleSubs) { toggleSubs.checked = false; toggleSubs.disabled = true; }
+      }
+
+      openDrive.href = b.open || b.preview || '#';
+      dlVideo.href = videoUrl;
+      if (dlVtt) {
+        if (vttUrl) { dlVtt.href = vttUrl; dlVtt.style.display=''; }
+        else { dlVtt.style.display='none'; }
+      }
+      if (dlSrt) {
+        if (srtUrl) { dlSrt.href = srtUrl; dlSrt.style.display=''; }
+        else { dlSrt.style.display='none'; }
+      }
+      dlZipBatch.href = zipUrl || '#';
+      if (!b.zip) dlZipBatch.style.display = 'none'; else dlZipBatch.style.display = '';
+
+      btnPrev.disabled = idx <= 0;
+      btnNext.disabled = idx >= batches.length - 1;
+
+      applySpeed();
+      player.load();
+      player.onloadedmetadata = () => {
+        applySubs();
+        setStatus(`${catalog.title}\n${b.title || b.id}\n模式: ${isRaw ? 'raw 单集无字幕' : 'soft 合集有字幕'}\n视频: ${videoUrl}\n${isRaw ? '' : '字幕: ' + vttUrl + '\\n'}倍速: ${player.playbackRate}×\n时长: ${Math.round(player.duration||0)}s`);
+      };
+      player.onerror = () => setError('视频播放失败，可下载或 Drive 打开。');
+
+      if (autoplay) { try { await player.play(); } catch (_) {} }
+    }
+
+    function next() { if (idx < batches.length - 1) selectIndex(idx + 1, {autoplay:true}); }
+    function prev() { if (idx > 0) selectIndex(idx - 1, {autoplay:true}); }
+    function toggleFullscreen() {
+      const el = playerShell;
+      if (!document.fullscreenElement) (el.requestFullscreen || el.webkitRequestFullscreen || (()=>{})).call(el);
+      else (document.exitFullscreen || document.webkitExitFullscreen || (()=>{})).call(document);
+    }
+
+    player.addEventListener('ended', () => { if (autoNext.checked) next(); });
+    btnPlay.onclick = () => { if (player.paused) player.play().catch(()=>{}); else player.pause(); };
+    btnPrev.onclick = prev;
+    btnNext.onclick = next;
+    btnFs.onclick = toggleFullscreen;
+    speedEl.onchange = applySpeed;
+    toggleSubs.onchange = applySubs;
+    autoNext.onchange = () => localStorage.setItem('soft-player-autonext', autoNext.checked ? '1' : '0');
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT','SELECT','TEXTAREA'].includes((e.target||{}).tagName)) return;
+      if (e.key === ' ') { e.preventDefault(); btnPlay.click(); }
+      else if (e.key.toLowerCase() === 'n') next();
+      else if (e.key.toLowerCase() === 'p') prev();
+      else if (e.key.toLowerCase() === 'f') toggleFullscreen();
+      else if (e.key.toLowerCase() === 's') { toggleSubs.checked = !toggleSubs.checked; applySubs(); }
+      else if (e.key === ']') { speedEl.selectedIndex = Math.min(speedEl.options.length-1, speedEl.selectedIndex+1); applySpeed(); }
+      else if (e.key === '[') { speedEl.selectedIndex = Math.max(0, speedEl.selectedIndex-1); applySpeed(); }
+      else if (e.key >= '1' && e.key <= '9') selectIndex(Number(e.key)-1, {autoplay:true});
+    });
+
+    async function loadCatalog(id) {
+      // 1) registry -> catalog path
+      let catalogUrl = `../titles/${encodeURIComponent(id)}/catalog.json`;
+      try {
+        const reg = await fetch('../titles/registry.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null);
+        if (reg && reg.titles && reg.titles[id] && reg.titles[id].catalog) {
+          catalogUrl = '../' + reg.titles[id].catalog.replace(/^\//, '');
+        }
+      } catch (_) {}
+
+      const res = await fetch(catalogUrl, { cache: 'no-store' });
+      if (!res.ok) {
+        const err = new Error('NO_CATALOG');
+        err.code = res.status;
+        err.id = id;
+        err.catalogUrl = catalogUrl;
+        throw err;
+      }
+      return res.json();
+    }
+
+    async function showMissingCatalog(id, detail) {
+      pageTitle.textContent = id;
+      document.title = `${id} · 暂无 Soft 播放`;
+      setError('');
+      setOk('');
+      // try library meta
+      let meta = null;
+      try {
+        const lib = await fetch('../library/library.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null);
+        meta = (lib && lib.items || []).find(x => x.slug === id) || null;
+      } catch (_) {}
+      const name = (meta && meta.name) || id;
+      pageTitle.textContent = name;
+      nowTitle.textContent = name;
+      nowMeta.textContent = '暂无 soft catalog';
+      setStatus(
+        `这部剧还没有 soft 播放包（catalog）。\n` +
+        `id: ${id}\n` +
+        (meta ? `平台: ${meta.platform || '-'} · 集数: ${meta.episodes || 0} · 本地: ${meta.local_eps || 0}\n` : '') +
+        `请回剧库选择带 soft-ready / 可播放 的条目。\n` +
+        `当前已支持: the-devil-s-little-prince-is-hiding-again`
+      );
+      // hide player controls noise a bit
+      try { playerShell.style.display = 'none'; } catch(_){}
+      // available soft titles
+      let softList = '';
+      try {
+        const reg = await fetch('../titles/registry.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null);
+        const ids = Object.keys((reg && reg.titles) || {});
+        softList = ids.map(sid => {
+          const t = reg.titles[sid];
+          return `<div class="item"><div><strong>${t.title || sid}</strong><div class="meta">${sid}</div></div>
+            <div class="actions"><a class="btn primary" href="?id=${encodeURIComponent(sid)}">播放</a></div></div>`;
+        }).join('');
+      } catch(_){}
+      playlistEl.innerHTML = `
+        <div class="item">
+          <div>
+            <strong>暂无 Soft 播放包</strong>
+            <div class="meta">只有生成 titles/&lt;id&gt;/catalog.json 后才能在此播放</div>
+            <div class="meta">你打开的是：${id}</div>
+          </div>
+          <div class="actions">
+            <a class="btn" href="../library/?letter=T">回剧库 T</a>
+            <a class="btn primary" href="../library/?only=playable">只看可播放</a>
+          </div>
+        </div>
+        ${softList || ''}
+      `;
+      listCount.textContent = '0 段';
+      setError(`「${name}」还没有 soft 播放资源，所以不能直接播。请打开可播放剧，或先做 soft 包。`);
+    }
+
+    async function init() {
+      if (!titleId) {
+        setError('缺少 id。请使用 /play/?id=剧目slug');
+        setStatus('示例: /play/?id=the-devil-s-little-prince-is-hiding-again');
+        // list available titles if registry exists
+        try {
+          const reg = await fetch('../titles/registry.json', { cache: 'no-store' }).then(r => r.json());
+          const ids = Object.keys(reg.titles || {});
+          if (ids.length) {
+            playlistEl.innerHTML = ids.map(id => {
+              const t = reg.titles[id];
+              return `<div class="item"><div><strong>${t.title || id}</strong><div class="meta">${id}</div></div>
+                <div class="actions"><a class="btn primary" href="?id=${encodeURIComponent(id)}">打开</a></div></div>`;
+            }).join('');
+          }
+        } catch (_) {}
+        return;
+      }
+
+      const savedSpeed = localStorage.getItem('soft-player-speed');
+      if (savedSpeed) {
+        const opt = [...speedEl.options].find(o => o.value === savedSpeed);
+        if (opt) speedEl.value = savedSpeed;
+      }
+      if (localStorage.getItem('soft-player-autonext') === '0') autoNext.checked = false;
+
+      try {
+        catalog = await loadCatalog(titleId);
+      } catch (e) {
+        if (e && (e.message === 'NO_CATALOG' || String(e).includes('NO_CATALOG'))) {
+          await showMissingCatalog(titleId, e);
+          return;
+        }
+        throw e;
+      }
+      batches = catalog.batches || [];
+      pageTitle.textContent = catalog.title || titleId;
+      document.title = `${catalog.title || titleId} · Soft Player`;
+      try { playerShell.style.display = ''; } catch(_){}
+      if (catalog.all_zip) {
+        dlZipAll.href = asset(catalog.all_zip);
+        dlZipAll.style.display = '';
+      } else {
+        dlZipAll.style.display = 'none';
+      }
+
+      let start = 0;
+      if (batchParam) {
+        const i = batches.findIndex(b => b.id === batchParam || b.title === batchParam);
+        if (i >= 0) start = i;
+      } else {
+        const saved = localStorage.getItem(`soft-player-batch:${titleId}`);
+        const i = batches.findIndex(b => b.id === saved);
+        if (i >= 0) start = i;
+      }
+      await selectIndex(start);
+    }
+
+    init().catch(err => setError(String(err)));
+  </script>
+</body>
+</html>

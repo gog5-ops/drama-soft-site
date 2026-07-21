@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Softsub Player · Devil’s Little Prince</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d12;
+      --panel: #151922;
+      --text: #eef2ff;
+      --muted: #9aa6bf;
+      --accent: #3ddc84;
+      --line: #2a3142;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(1200px 600px at 20% -10%, #1a2030, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+    }
+    h1 {
+      font-size: 1.25rem;
+      margin: 0 0 4px;
+      font-weight: 700;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-bottom: 16px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: color-mix(in srgb, var(--panel) 92%, black);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .batch-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 70vh;
+      overflow: auto;
+    }
+    button.batch {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: #10141d;
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      text-align: left;
+      cursor: pointer;
+    }
+    button.batch.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
+    }
+    button.batch small {
+      display: block;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .stage {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    video {
+      width: 100%;
+      max-height: 72vh;
+      background: #000;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .controls label {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    select, .chip {
+      background: #10141d;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chip input { accent-color: var(--accent); }
+    .status {
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.45;
+      word-break: break-all;
+    }
+    .hint {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    code {
+      background: #10141d;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Softsub Player</h1>
+    <div class="sub">同文件夹自动挂载中文字幕 · 支持倍速 · 不重压 hardsub</div>
+
+    <div class="layout">
+      <aside class="panel">
+        <div class="batch-list" id="batchList"></div>
+        <div class="hint">
+          目录约定：每个批次同目录下有
+          <code>*.softsub.mp4</code> +
+          <code>*.softsub.zh-CN.vtt/srt</code>
+        </div>
+      </aside>
+
+      <main class="stage panel">
+        <video id="player" controls playsinline preload="metadata"></video>
+
+        <div class="controls">
+          <label for="speed">倍速</label>
+          <select id="speed">
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+            <option value="2.5">2.5×</option>
+            <option value="3">3×</option>
+          </select>
+
+          <label class="chip"><input id="toggleSubs" type="checkbox" checked /> 显示字幕</label>
+          <label class="chip"><input id="rememberSpeed" type="checkbox" checked /> 记住倍速</label>
+        </div>
+
+        <div class="status" id="status">准备就绪</div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // Relative to player/: ../EP01-EP10/...
+    const BATCHES = [
+      {
+        id: "EP01-EP10",
+        title: "EP01–EP10",
+        meta: "23 分钟合集",
+        video: "../EP01-EP10/EP01-EP10.full.zh-CN.softsub.mp4",
+        vtt: "../EP01-EP10/EP01-EP10.full.zh-CN.softsub.zh-CN.vtt",
+        srt: "../EP01-EP10/EP01-EP10.full.zh-CN.softsub.zh-CN.srt",
+      },
+      {
+        id: "EP11-EP20",
+        title: "EP11–EP20",
+        meta: "21 分钟合集",
+        video: "../EP11-EP20/EP11-EP20.full.zh-CN.softsub.mp4",
+        vtt: "../EP11-EP20/EP11-EP20.full.zh-CN.softsub.zh-CN.vtt",
+        srt: "../EP11-EP20/EP11-EP20.full.zh-CN.softsub.zh-CN.srt",
+      },
+      {
+        id: "EP21-EP30",
+        title: "EP21–EP30",
+        meta: "14 分钟合集",
+        video: "../EP21-EP30/EP21-EP30.full.zh-CN.softsub.mp4",
+        vtt: "../EP21-EP30/EP21-EP30.full.zh-CN.softsub.zh-CN.vtt",
+        srt: "../EP21-EP30/EP21-EP30.full.zh-CN.softsub.zh-CN.srt",
+      },
+      {
+        id: "EP31-EP40",
+        title: "EP31–EP40",
+        meta: "16 分钟合集",
+        video: "../EP31-EP40/EP31-EP40.full.zh-CN.softsub.mp4",
+        vtt: "../EP31-EP40/EP31-EP40.full.zh-CN.softsub.zh-CN.vtt",
+        srt: "../EP31-EP40/EP31-EP40.full.zh-CN.softsub.zh-CN.srt",
+      },
+      {
+        id: "EP41-EP50",
+        title: "EP41–EP50",
+        meta: "14 分钟合集",
+        video: "../EP41-EP50/EP41-EP50.full.zh-CN.softsub.mp4",
+        vtt: "../EP41-EP50/EP41-EP50.full.zh-CN.softsub.zh-CN.vtt",
+        srt: "../EP41-EP50/EP41-EP50.full.zh-CN.softsub.zh-CN.srt",
+      },
+    ];
+
+    const player = document.getElementById("player");
+    const batchList = document.getElementById("batchList");
+    const statusEl = document.getElementById("status");
+    const speedEl = document.getElementById("speed");
+    const toggleSubs = document.getElementById("toggleSubs");
+    const rememberSpeed = document.getElementById("rememberSpeed");
+
+    const SPEED_KEY = "softsub-player-speed";
+    const BATCH_KEY = "softsub-player-batch";
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    function clearTracks() {
+      [...player.querySelectorAll("track")].forEach((t) => t.remove());
+    }
+
+    function addTrack(src, label = "中文") {
+      const track = document.createElement("track");
+      track.kind = "subtitles";
+      track.label = label;
+      track.srclang = "zh";
+      track.src = src;
+      track.default = true;
+      player.appendChild(track);
+      return track;
+    }
+
+    async function loadBatch(batch, { autoplay = false } = {}) {
+      [...batchList.querySelectorAll("button.batch")].forEach((b) => {
+        b.classList.toggle("active", b.dataset.id === batch.id);
+      });
+      localStorage.setItem(BATCH_KEY, batch.id);
+
+      clearTracks();
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+
+      // Prefer external VTT for reliable browser auto-load; SRT is fallback path for players that support it.
+      const vttOk = await fetch(batch.vtt, { method: "HEAD" }).then((r) => r.ok).catch(() => false);
+      const subSrc = vttOk ? batch.vtt : batch.srt;
+      addTrack(subSrc, vttOk ? "中文 VTT" : "中文 SRT");
+
+      player.src = batch.video;
+      applySpeed();
+      applySubtitleVisibility();
+
+      setStatus(
+        `${batch.title}\n视频: ${batch.video}\n字幕: ${subSrc}\n倍速: ${player.playbackRate}×`
+      );
+
+      if (autoplay) {
+        try { await player.play(); } catch (_) {}
+      }
+    }
+
+    function applySpeed() {
+      const rate = parseFloat(speedEl.value || "1") || 1;
+      player.playbackRate = rate;
+      if (rememberSpeed.checked) localStorage.setItem(SPEED_KEY, String(rate));
+      const lines = statusEl.textContent.split("\n");
+      if (lines.length >= 4) {
+        lines[3] = `倍速: ${rate}×`;
+        statusEl.textContent = lines.join("\n");
+      }
+    }
+
+    function applySubtitleVisibility() {
+      const show = toggleSubs.checked;
+      // Wait a tick so textTracks is populated after track element insert.
+      requestAnimationFrame(() => {
+        for (const t of player.textTracks) {
+          t.mode = show ? "showing" : "hidden";
+        }
+      });
+    }
+
+    // keyboard: [ ] for speed, s toggle subs, 1-5 select batch
+    window.addEventListener("keydown", (e) => {
+      if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      if (e.key === "]") {
+        const opts = [...speedEl.options];
+        const i = Math.min(opts.length - 1, speedEl.selectedIndex + 1);
+        speedEl.selectedIndex = i; applySpeed();
+      } else if (e.key === "[") {
+        const i = Math.max(0, speedEl.selectedIndex - 1);
+        speedEl.selectedIndex = i; applySpeed();
+      } else if (e.key.toLowerCase() === "s") {
+        toggleSubs.checked = !toggleSubs.checked; applySubtitleVisibility();
+      } else if (e.key >= "1" && e.key <= "5") {
+        const b = BATCHES[Number(e.key) - 1];
+        if (b) loadBatch(b);
+      }
+    });
+
+    // init UI
+    BATCHES.forEach((b, idx) => {
+      const btn = document.createElement("button");
+      btn.className = "batch";
+      btn.dataset.id = b.id;
+      btn.innerHTML = `<strong>${idx + 1}. ${b.title}</strong><small>${b.meta}</small>`;
+      btn.addEventListener("click", () => loadBatch(b));
+      batchList.appendChild(btn);
+    });
+
+    speedEl.addEventListener("change", applySpeed);
+    toggleSubs.addEventListener("change", applySubtitleVisibility);
+    player.addEventListener("loadedmetadata", applySubtitleVisibility);
+
+    // restore prefs
+    const savedSpeed = localStorage.getItem(SPEED_KEY);
+    if (savedSpeed) {
+      const opt = [...speedEl.options].find((o) => o.value === savedSpeed);
+      if (opt) speedEl.value = savedSpeed;
+    }
+    const savedBatch = localStorage.getItem(BATCH_KEY);
+    const initial = BATCHES.find((b) => b.id === savedBatch) || BATCHES[0];
+    loadBatch(initial);
+  </script>
+</body>
+</html>

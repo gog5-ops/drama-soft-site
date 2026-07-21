@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>内容榜单 · 趋势 / 状态</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg:#0a0c11; --panel:#141925; --text:#eef2ff; --muted:#9aa6bf;
+      --line:#2a3142; --accent:#3ddc84; --accent2:#5aa8ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(1000px 520px at 40% -15%, #1a2438, var(--bg));
+      color: var(--text); min-height:100vh;
+    }
+    .wrap { max-width: 1100px; margin:0 auto; padding:16px 14px 80px; }
+    h1 { margin:0 0 4px; font-size:1.25rem; }
+    .sub { color:var(--muted); margin-bottom:12px; font-size:.92rem; }
+    a { color:var(--accent); text-decoration:none; }
+    .nav { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+    .btn {
+      display:inline-flex; align-items:center; gap:6px;
+      padding:8px 12px; border-radius:10px; border:1px solid var(--line);
+      color:var(--text); background:#10141d; font-size:.9rem; cursor:pointer;
+    }
+    .btn.primary { border-color:var(--accent); background:#12241b; color:var(--accent); }
+    .panel {
+      background: color-mix(in srgb, var(--panel) 94%, black);
+      border:1px solid var(--line); border-radius:14px; padding:12px; margin-bottom:12px;
+    }
+    .search-row { display:grid; grid-template-columns:1fr 140px 140px 150px; gap:8px; }
+    @media (max-width:860px){ .search-row { grid-template-columns:1fr 1fr; } }
+    @media (max-width:560px){ .search-row { grid-template-columns:1fr; } }
+    input[type="search"], select {
+      width:100%; background:#10141d; color:var(--text);
+      border:1px solid var(--line); border-radius:10px; padding:11px 12px; font-size:1rem;
+    }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+    .chip {
+      border:1px solid var(--line); border-radius:999px; padding:6px 10px;
+      color:var(--muted); font-size:.82rem; background:#10141d; cursor:pointer;
+    }
+    .chip.active { color:var(--accent); border-color:var(--accent); background:#12241b; }
+    .stats { color:var(--muted); font-size:.88rem; margin-top:8px; }
+    .source-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+    .source-tabs button {
+      appearance:none; border:1px solid var(--line); background:#10141d; color:var(--muted);
+      border-radius:10px; padding:8px 12px; cursor:pointer; font-size:.88rem;
+    }
+    .source-tabs button.active { color:var(--accent); border-color:var(--accent); background:#12241b; }
+    .list { display:flex; flex-direction:column; gap:8px; }
+    .item {
+      display:grid; grid-template-columns:48px 1fr 92px auto; gap:10px; align-items:start;
+      background:#10141d; border:1px solid var(--line); border-radius:12px; padding:10px 12px;
+      position:relative;
+    }
+    @media (max-width:720px){
+      .item { grid-template-columns:40px 1fr auto; }
+      .spark-wrap { display:none; }
+    }
+    .rank {
+      width:48px; height:48px; border-radius:12px; display:flex; align-items:center; justify-content:center;
+      background:#0c1018; border:1px solid var(--line); font-weight:800; color:var(--accent2);
+    }
+    .rank.core { color:var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+    .name {
+      font-weight:700; line-height:1.3; color:var(--text); cursor:pointer;
+      border-bottom:1px dashed transparent;
+    }
+    .name:hover { color:var(--accent); border-bottom-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+    .meta { color:var(--muted); font-size:.82rem; margin-top:4px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+    .tag { border:1px solid var(--line); border-radius:999px; padding:1px 7px; font-size:.75rem; }
+    .stage {
+      display:inline-flex; border-radius:999px; padding:4px 9px; font-size:.78rem;
+      border:1px solid var(--line); white-space:nowrap;
+    }
+    .stage.soft_ready { color:#b7ffd3; border-color:#2d6b4a; background:#10241a; }
+    .stage.translating, .stage.downloading { color:#cfe4ff; border-color:#2a4d7a; background:#101a28; }
+    .stage.queued, .stage.soft_queued { color:#ffe6a8; border-color:#6b5a2d; background:#241f10; }
+    .stage.cooldown, .stage.retry_pool { color:#ffd0a8; border-color:#6b4a2d; background:#241810; }
+    .stage.report_needed, .stage.not_found { color:#ffb4b4; border-color:#6b2d2d; background:#241010; }
+    .right { text-align:right; min-width:120px; }
+    .bar { height:6px; background:#0c1018; border-radius:99px; overflow:hidden; margin-top:6px; border:1px solid var(--line); }
+    .bar > i { display:block; height:100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); }
+    .pct { color:var(--muted); font-size:.75rem; margin-top:3px; }
+    .spark-wrap { width:92px; height:36px; margin-top:6px; }
+    .spark-wrap svg { width:100%; height:100%; display:block; }
+    .url-btn {
+      appearance:none; border:1px solid var(--line); background:#0c1018; color:var(--muted);
+      border-radius:8px; padding:4px 8px; font-size:.75rem; cursor:pointer;
+    }
+    .url-btn:hover { color:var(--text); border-color:var(--accent2); }
+    .url-drop {
+      display:none; position:absolute; z-index:30; right:12px; top:72px;
+      min-width:260px; max-width:min(420px, 90vw);
+      background:#0f1420; border:1px solid var(--line); border-radius:12px;
+      padding:10px; box-shadow:0 10px 30px rgba(0,0,0,.35);
+    }
+    .url-drop.open { display:block; }
+    .url-drop a { display:block; color:var(--accent2); font-size:.82rem; margin:6px 0; word-break:break-all; }
+    .url-drop .lab { color:var(--muted); font-size:.75rem; margin-top:6px; }
+    .empty { color:var(--muted); padding:18px 4px; }
+    .letter-head { margin:14px 0 8px; color:var(--accent); font-weight:700; }
+    .legend { display:flex; flex-wrap:wrap; gap:6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="nav">
+      <a class="btn primary" href="./">榜单</a>
+      <a class="btn" href="../library/">剧库</a>
+      <a class="btn" href="../wishlist/">Wishlist</a>
+      <a class="btn" href="../login">登录</a>
+    </div>
+    <h1>内容榜单 · 点剧名进详情</h1>
+    <div class="sub" id="meta">加载中…</div>
+
+    <div class="panel">
+      <div class="search-row">
+        <input id="q" type="search" placeholder="搜索剧名 / slug / 平台 / App" />
+        <select id="dateSelect"></select>
+        <select id="stageFilter"><option value="">全部阶段</option></select>
+        <select id="scope">
+          <option value="all" selected>当前源全部</option>
+          <option value="core">核心 Top10</option>
+        </select>
+      </div>
+      <div class="chips" id="stageChips"></div>
+      <div class="stats" id="stats"></div>
+    </div>
+
+    <div class="panel">
+      <div class="source-tabs" id="sources"></div>
+      <div class="list" id="list"></div>
+    </div>
+
+    <div class="panel">
+      <div class="letter-head">说明</div>
+      <div class="sub">
+        点击<strong>剧名</strong>进入详情页（默认播放 Tab；状态机为第二个 Tab）。列表显示平台/趋势/上榜元数据；「链接」按钮下拉显示 Narto URL 与平台/商店链接。
+      </div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+  <script>
+    const state = { board:null, source:null, stage:'', scope:'all', q:'', date:null, mode:'source' };
+    const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function stageClass(st){ return 'stage ' + (st||'unknown'); }
+    function sparkSVG(points){
+      if (!points || !points.length) return '<svg></svg>';
+      const vals = points.map(p => Number(p.best_row)||50);
+      const max = Math.max(20, ...vals), min = 1, w=92, h=36, pad=2;
+      const n = vals.length;
+      const coords = vals.map((v,i) => {
+        const x = pad + (n===1 ? (w-2*pad)/2 : i*(w-2*pad)/(n-1));
+        const y = pad + ((v-min)/(max-min)) * (h-2*pad);
+        return [x,y];
+      });
+      const d = coords.map((c,i)=> (i?'L':'M')+c[0].toFixed(1)+','+c[1].toFixed(1)).join(' ');
+      return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="#5aa8ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    }
+    function currentSections(){
+      const b = state.board;
+      if (b.by_date && state.date && b.by_date[state.date]) return b.by_date[state.date];
+      return b.sections || [];
+    }
+    async function load(){
+      const board = await fetch('./board.json', {cache:'no-store'}).then(r => { if(!r.ok) throw new Error('board.json '+r.status); return r.json(); });
+      state.board = board;
+      state.date = board.default_date || (board.available_dates||[])[0] || board.business_date;
+      if (board.latest_full_date && (board.by_date?.[state.date]||[]).length < 2) state.date = board.latest_full_date;
+      const sections = currentSections();
+      state.source = (sections[0] && sections[0].source) || null;
+      document.getElementById('meta').textContent =
+        `业务日 ${board.business_date||'-'} · 生成 ${board.generated_at||'-'} · soft可播 ${board.counts?.soft_ready??0} · 榜单日 ${(board.available_dates||[]).length}`;
+
+      const dateSel = document.getElementById('dateSelect');
+      const dates = board.available_dates || Object.keys(board.by_date||{}).sort().reverse();
+      dateSel.innerHTML = dates.map(d => `<option value="${esc(d)}" ${d===state.date?'selected':''}>${esc(d)}</option>`).join('');
+      dateSel.onchange = e => { state.date=e.target.value; state.mode='source'; state.source=(currentSections()[0]||{}).source||null; renderSources(); render(); };
+
+      const order = board.stage_order || Object.keys(board.stage_labels||{});
+      const sf = document.getElementById('stageFilter');
+      sf.innerHTML = `<option value="">全部阶段</option>` + order.map(s => {
+        const n=(board.stage_counts||{})[s]||0;
+        return `<option value="${esc(s)}">${esc((board.stage_labels||{})[s]||s)} (${n})</option>`;
+      }).join('');
+      const chips = document.getElementById('stageChips');
+      chips.innerHTML = [`<span class="chip active" data-stage="">全部</span>`].concat(
+        order.filter(s => (board.stage_counts||{})[s]).map(s =>
+          `<span class="chip" data-stage="${esc(s)}">${esc((board.stage_labels||{})[s]||s)} ${(board.stage_counts||{})[s]||0}</span>`
+        )
+      ).join('');
+      chips.querySelectorAll('.chip').forEach(el => el.onclick = () => {
+        state.stage = el.dataset.stage || '';
+        sf.value = state.stage;
+        chips.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', (c.dataset.stage||'')===state.stage));
+        render();
+      });
+      document.getElementById('legend').innerHTML = order.map(s =>
+        `<span class="${stageClass(s)}">${esc((board.stage_labels||{})[s]||s)}</span>`
+      ).join('');
+      document.getElementById('q').oninput = e => { state.q=e.target.value.trim().toLowerCase(); render(); };
+      sf.onchange = e => { state.stage=e.target.value; render(); };
+      document.getElementById('scope').onchange = e => { state.scope=e.target.value; render(); };
+      document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('.url-btn') && !ev.target.closest('.url-drop')) {
+          document.querySelectorAll('.url-drop.open').forEach(x => x.classList.remove('open'));
+        }
+      });
+      renderSources();
+      render();
+    }
+    function renderSources(){
+      const b=state.board; const sections=currentSections();
+      const src=document.getElementById('sources');
+      let coreCount=0; const seen=new Set();
+      for (const sec of sections) for (const it of (sec.items||[])) if (it.core && !seen.has(it.slug)) { seen.add(it.slug); coreCount++; }
+      src.innerHTML =
+        sections.map(sec => `<button data-mode="source" data-source="${esc(sec.source)}" class="${state.mode==='source'&&sec.source===state.source?'active':''}">${esc(sec.source)} (${sec.count})</button>`).join('') +
+        `<button data-mode="core" class="${state.mode==='core'?'active':''}">核心汇总 (${coreCount})</button>` +
+        `<button data-mode="longevity" class="${state.mode==='longevity'?'active':''}">长红榜 (${(b.longevity||[]).length})</button>`;
+      src.querySelectorAll('button').forEach(btn => btn.onclick = () => {
+        state.mode = btn.dataset.mode;
+        state.source = btn.dataset.source || state.source;
+        src.querySelectorAll('button').forEach(b => b.classList.toggle('active', b===btn));
+        render();
+      });
+    }
+    function itemsForView(){
+      const b=state.board; let items=[];
+      if (state.mode==='longevity') {
+        items = (b.longevity||[]).map(x => ({...x, row_no:x.best_row, rank:x.best_row, core:(x.top10_days||0)>0}));
+      } else if (state.mode==='core') {
+        const seen=new Set();
+        for (const sec of currentSections()) for (const it of (sec.items||[])) {
+          if (!it.core || seen.has(it.slug)) continue; seen.add(it.slug); items.push(it);
+        }
+      } else {
+        const sec = currentSections().find(s => s.source===state.source) || currentSections()[0];
+        items = (sec && sec.items) ? sec.items.slice() : [];
+        if (state.scope==='core') items = items.filter(x => x.core);
+      }
+      if (state.stage) items = items.filter(x => x.stage===state.stage);
+      if (state.q) {
+        items = items.filter(x => {
+          const bag = [x.title,x.slug,x.platform,x.stage_label,x.primary_app,x.narto_url,...(x.tags||[]),...(x.apps||[])].join(' ').toLowerCase();
+          return state.q.split(/\s+/).every(k => bag.includes(k));
+        });
+      }
+      return items;
+    }
+    function urlDropdown(it){
+      const stores = (it.store_urls||it.urls?.stores||[]).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">商店 ${esc(u)}</a>`).join('');
+      const narto = it.narto_url || it.urls?.narto || `https://narto-drama.com/detail/watch/${it.slug}/1`;
+      const ph = it.platform_home || it.urls?.platform_home || '';
+      return `
+        <div class="lab">Narto</div>
+        <a href="${esc(narto)}" target="_blank" rel="noopener">${esc(narto)}</a>
+        ${ph ? `<div class="lab">平台主页</div><a href="${esc(ph)}" target="_blank" rel="noopener">${esc(ph)}</a>` : ''}
+        ${stores ? `<div class="lab">应用商店</div>${stores}` : '<div class="lab">应用商店</div><span style="color:#9aa6bf;font-size:.8rem">无商店链接</span>'}
+        <div class="lab">本站</div>
+        <a href="../title/?id=${encodeURIComponent(it.slug)}">详情页</a>
+        ${it.soft_ready ? `<a href="../play/?id=${encodeURIComponent(it.slug)}">播放页</a>` : ''}
+      `;
+    }
+    function render(){
+      const items = itemsForView();
+      const dateLabel = state.mode==='longevity' ? '全历史' : (state.date||'-');
+      document.getElementById('stats').textContent = `日期 ${dateLabel} · ${items.length} 部 · mode=${state.mode} · stage=${state.stage||'全部'}`;
+      const list = document.getElementById('list');
+      if (!items.length) { list.innerHTML = `<div class="empty">没有匹配条目</div>`; return; }
+      list.innerHTML = items.map((it, idx) => {
+        const pct = Math.max(0, Math.min(100, it.progress_pct||0));
+        const dl = `${it.local_eps||it.downloaded||0}${it.found?(' / '+it.found):''}`;
+        const days = it.days_on_chart || 0;
+        const apps = it.appearances || 0;
+        const first = it.first_seen || '-';
+        const best = it.best_row_hist || it.best_row || it.row_no || '-';
+        const rankLabel = state.mode==='longevity' ? `最佳#${esc(best)}` : `#${esc(it.row_no ?? it.rank ?? '?')}`;
+        return `<div class="item" data-idx="${idx}">
+          <div class="rank ${it.core?'core':''}">${rankLabel}</div>
+          <div>
+            <div class="name" data-slug="${esc(it.slug)}">${esc(it.title||it.slug)}</div>
+            <div class="meta">
+              ${it.platform ? `<span class="tag">${esc(it.platform)}</span>` : ''}
+              ${it.primary_app ? `<span class="tag">${esc(it.primary_app)}</span>` : ''}
+              ${it.primary_os ? `<span class="tag">${esc(it.primary_os)}</span>` : ''}
+              <span class="tag">上榜 ${esc(days)}天/${esc(apps)}次</span>
+              <span class="tag">最早 ${esc(first)}</span>
+              <span class="tag">最佳 #${esc(best)}</span>
+              <span class="tag">下载 ${esc(dl)}</span>
+              <span class="tag">字幕 ${esc(it.zh_real||0)}</span>
+              ${it.soft_ready ? '<span class="tag">soft</span>' : ''}
+              <button class="url-btn" type="button" data-urlbtn="${idx}">链接 ▾</button>
+            </div>
+            <div class="url-drop" id="urldrop-${idx}">${urlDropdown(it)}</div>
+          </div>
+          <div class="spark-wrap" title="近期最佳名次趋势">${sparkSVG(it.spark||[])}</div>
+          <div class="right">
+            <div class="${stageClass(it.stage)}">${esc(it.stage_label||it.stage||'')}</div>
+            <div class="bar"><i style="width:${pct}%"></i></div>
+            <div class="pct">${pct}%</div>
+          </div>
+        </div>`;
+      }).join('');
+      list.querySelectorAll('.name').forEach(el => el.onclick = (e) => {
+        e.stopPropagation();
+        location.href = `../title/?id=${encodeURIComponent(el.dataset.slug)}`;
+      });
+      list.querySelectorAll('[data-urlbtn]').forEach(btn => btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-urlbtn');
+        const drop = document.getElementById('urldrop-'+id);
+        const open = drop.classList.contains('open');
+        document.querySelectorAll('.url-drop.open').forEach(x => x.classList.remove('open'));
+        if (!open) drop.classList.add('open');
+      });
+    }
+    load().catch(e => { document.getElementById('meta').textContent = String(e); });
+  </script>
+</body>
+</html>

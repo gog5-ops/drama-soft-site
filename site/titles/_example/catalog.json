@@ -1,0 +1,16 @@
+{
+  "id": "_example",
+  "title": "Example Soft Title",
+  "source": "sample",
+  "batches": [
+    {
+      "id": "EP01-EP10",
+      "title": "EP01–EP10",
+      "meta": "EP01–EP10",
+      "video": "titles/_example/EP01-EP10/EP01-EP10.full.zh-CN.softsub.mp4",
+      "vtt": "titles/_example/EP01-EP10/EP01-EP10.full.zh-CN.softsub.zh-CN.vtt",
+      "srt": "titles/_example/EP01-EP10/EP01-EP10.full.zh-CN.softsub.zh-CN.srt"
+    }
+  ],
+  "local_eps": 10
+}

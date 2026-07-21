@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Soft 处理队列</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0a0c11; --panel:#141925; --text:#eef2ff; --muted:#9aa6bf; --line:#2a3142; --accent:#3ddc84; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, sans-serif; background: radial-gradient(900px 500px at 40% -10%, #1a2438, var(--bg)); color:var(--text); }
+    .wrap { max-width: 980px; margin:0 auto; padding:16px 14px 40px; }
+    a { color: var(--accent); }
+    .panel { background:#141925; border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+    .muted { color: var(--muted); }
+    table { width:100%; border-collapse: collapse; font-size:.9rem; }
+    th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
+    .tag { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:2px 8px; margin:2px; color:var(--muted); font-size:.75rem; }
+    .btn { display:inline-block; padding:7px 10px; border-radius:10px; border:1px solid var(--line); color:var(--text); text-decoration:none; background:#10141d; margin:2px; }
+    .btn.primary { border-color:var(--accent); background:#12241b; }
+    code { background:#10141d; padding:1px 6px; border-radius:6px; }
+    .ok { color:#b7ffd3; }
+    .bad { color:#ffb4b4; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <a class="btn" href="../board/">榜单</a>
+      <a class="btn" href="../library/">剧库</a>
+      <a class="btn" href="../today/">今日推荐</a>
+    </div>
+    <h1>Soft 优先处理队列</h1>
+    <div class="muted" id="meta">加载中…</div>
+    <div class="panel" id="enqueueBox" hidden>
+      <div id="enqueueMsg"></div>
+    </div>
+    <div class="panel">
+      <div id="counts" class="muted"></div>
+      <div id="list"></div>
+    </div>
+    <div class="panel muted">
+      说明：点剧库「优先处理」会写入队列；后台 worker 自动做字幕/合集 soft 包并注册到通用播放页。<br>
+      当前策略：有本地 ep*.mp4 才处理；soft only（不压 hardsub）；磁盘不足会暂停。
+    </div>
+  </div>
+  <script>
+    function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
+    async function main(){
+      const usp = new URLSearchParams(location.search);
+      const enqueueSlug = usp.get('enqueue');
+      if (enqueueSlug) {
+        document.getElementById('enqueueBox').hidden = false;
+        document.getElementById('enqueueMsg').textContent = '正在加入优先队列：' + enqueueSlug;
+        try {
+          const api = `${location.protocol}//${location.hostname}:8075/enqueue?slug=${encodeURIComponent(enqueueSlug)}&priority=10&source=ui`;
+          const r = await fetch(api);
+          const j = await r.json();
+          if (!j.ok) throw new Error(j.error || 'fail');
+          document.getElementById('enqueueMsg').innerHTML = `<div class="ok">已入队：<code>${esc(enqueueSlug)}</code> · status=${esc(j.item?.status||'')} · priority=${j.item?.priority??''}</div>`;
+        } catch (e) {
+          document.getElementById('enqueueMsg').innerHTML = `<div class="bad">入队失败：${esc(String(e))}</div>
+            <div class="muted">手动：<code>python3 /opt/opshub/state/drama/soft-queue/soft_queue.py enqueue --slug ${esc(enqueueSlug)} --priority 10 --source ui</code></div>`;
+        }
+      }
+      const st = await fetch('../queue-status.json', {cache:'no-store'}).then(r=>r.json());
+      document.getElementById('meta').textContent = `更新于 ${st.updated_at || '-'}`;
+      const c = st.counts || {};
+      document.getElementById('counts').textContent = `queued=${c.queued||0} running=${c.running||0} done=${c.done||0} failed=${c.failed||0} blocked=${c.blocked||0}`;
+      const items = st.items || [];
+      if (!items.length) {
+        document.getElementById('list').textContent = '队列为空';
+        return;
+      }
+      document.getElementById('list').innerHTML = `<table><thead><tr><th>优先级</th><th>状态</th><th>剧</th><th>进度</th><th>操作</th></tr></thead><tbody>
+        ${items.map(it => `<tr>
+          <td>${it.priority??''}</td>
+          <td>${esc(it.status||'')}</td>
+          <td><code>${esc(it.slug||'')}</code><br><span class="muted">${esc(it.source||'')} · local_eps=${it.local_eps??'?'}</span></td>
+          <td>${esc(it.progress||'')}<br><span class="muted">${esc((it.error||'').slice(0,160))}</span></td>
+          <td>
+            ${it.status==='done' ? `<a class="btn primary" href="../play/?id=${encodeURIComponent(it.slug)}">播放</a>` : ''}
+            <a class="btn" href="../title/?id=${encodeURIComponent(it.slug)}">详情</a>
+          </td>
+        </tr>`).join('')}
+      </tbody></table>`;
+    }
+    main().catch(e=>{ document.getElementById('meta').textContent=String(e); });
+  </script>
+</body>
+</html>

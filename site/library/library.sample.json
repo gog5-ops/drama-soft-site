@@ -1,0 +1,109 @@
+{
+  "generated_at": "2026-07-21T16:27:27.063593+00:00",
+  "count": 5,
+  "playable": 5,
+  "letters": {},
+  "items": [
+    {
+      "slug": "beastward-academy-reborn-i-claimed-my-sister-s-serpent",
+      "name": "Beastward Academy: Reborn, I Claimed My Sister’s Serpent",
+      "platform": "narto",
+      "first_seen": "2026-07-13",
+      "episodes": 47,
+      "bytes": 857816013,
+      "last_seen": "2026-07-21",
+      "sample_path": "B/beastward-academy-reborn-i-claimed-my-sister-s-serpent_narto/ep01.mp4",
+      "local_eps": 20,
+      "play_url": "../play/?id=beastward-academy-reborn-i-claimed-my-sister-s-serpent",
+      "tags": [
+        "local-narto",
+        "player",
+        "soft-ready"
+      ],
+      "mb": 857.8,
+      "letter": "B",
+      "search": "beastward academy: reborn, i claimed my sister’s serpent beastward academy reborn i claimed my sister s serpent narto local-narto player soft-ready b/beastward-academy-reborn-i-claimed-my-sister-s-serpent_narto/ep01.mp4 b"
+    },
+    {
+      "slug": "bow-to-10-year-old-archmage-aldric",
+      "name": "Bow to 10-Year-Old Archmage Aldric",
+      "platform": "narto",
+      "first_seen": "2026-07-13",
+      "episodes": 84,
+      "bytes": 1274034828,
+      "last_seen": "2026-07-21",
+      "sample_path": "B/bow-to-10-year-old-archmage-aldric_narto/ep01.mp4",
+      "local_eps": 20,
+      "play_url": "../play/?id=bow-to-10-year-old-archmage-aldric",
+      "tags": [
+        "local-narto",
+        "player",
+        "soft-ready"
+      ],
+      "mb": 1274.0,
+      "letter": "B",
+      "search": "bow to 10-year-old archmage aldric bow to 10 year old archmage aldric narto local-narto player soft-ready b/bow-to-10-year-old-archmage-aldric_narto/ep01.mp4 b"
+    },
+    {
+      "slug": "watch-me-take-it-back",
+      "name": "Continue Watch",
+      "platform": "narto",
+      "first_seen": "2026-07-13",
+      "episodes": 58,
+      "bytes": 442575615,
+      "last_seen": "2026-07-21",
+      "sample_path": "W/watch-me-take-it-back_narto/ep01.mp4",
+      "local_eps": 20,
+      "play_url": "../play/?id=watch-me-take-it-back",
+      "tags": [
+        "local-narto",
+        "player",
+        "soft-ready"
+      ],
+      "mb": 442.6,
+      "letter": "C",
+      "search": "continue watch watch me take it back narto local-narto player soft-ready w/watch-me-take-it-back_narto/ep01.mp4 c"
+    },
+    {
+      "slug": "deadly-temptation",
+      "name": "Deadly Submission",
+      "platform": "narto",
+      "first_seen": "2026-07-20",
+      "episodes": 60,
+      "bytes": 512263296,
+      "last_seen": "2026-07-21",
+      "sample_path": "D/deadly-temptation_narto/ep01.mp4",
+      "local_eps": 20,
+      "play_url": "../play/?id=deadly-temptation",
+      "tags": [
+        "local-narto",
+        "player",
+        "soft-ready"
+      ],
+      "mb": 512.3,
+      "letter": "D",
+      "search": "deadly submission deadly temptation narto local-narto player soft-ready d/deadly-temptation_narto/ep01.mp4 d"
+    },
+    {
+      "slug": "divorced-i-married-the-godfather-3",
+      "name": "Divorced, I married the godfather.",
+      "platform": "narto",
+      "first_seen": "2026-07-13",
+      "episodes": 96,
+      "bytes": 991143400,
+      "last_seen": "2026-07-21",
+      "sample_path": "D/divorced-i-married-the-godfather-3_narto/ep01.mp4",
+      "local_eps": 29,
+      "play_url": "../play/?id=divorced-i-married-the-godfather-3",
+      "tags": [
+        "local-narto",
+        "player",
+        "soft-ready"
+      ],
+      "mb": 991.1,
+      "letter": "D",
+      "search": "divorced, i married the godfather. divorced i married the godfather 3 narto local-narto player soft-ready d/divorced-i-married-the-godfather-3_narto/ep01.mp4 d"
+    }
+  ],
+  "note": "sample only — regenerate with build_library_index.py"
+}

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>今日推荐 · Soft 队列</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0a0c11; --panel:#141925; --text:#eef2ff; --muted:#9aa6bf; --line:#2a3142; --accent:#3ddc84; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, sans-serif; background: radial-gradient(900px 500px at 40% -10%, #1a2438, var(--bg)); color:var(--text); }
+    .wrap { max-width: 980px; margin:0 auto; padding:16px 14px 40px; }
+    a { color: var(--accent); }
+    .panel { background:#141925; border:1px solid var(--line); border-radius:14px; padding:14px; margin:12px 0; }
+    .muted { color: var(--muted); }
+    table { width:100%; border-collapse: collapse; font-size:.9rem; }
+    th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; }
+    .tag { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:2px 8px; margin:2px; color:var(--muted); font-size:.75rem; }
+    .btn { display:inline-block; padding:7px 10px; border-radius:10px; border:1px solid var(--line); color:var(--text); text-decoration:none; background:#10141d; margin:2px; }
+    .btn.primary { border-color:var(--accent); background:#12241b; }
+    code { background:#10141d; padding:1px 6px; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <a class="btn" href="../library/">剧库</a>
+      <a class="btn" href="../queue/">处理队列</a>
+      <a class="btn" href="../play/?id=the-devil-s-little-prince-is-hiding-again">Devil Prince</a>
+    </div>
+    <h1>今日下载 & Soft 推荐</h1>
+    <div class="muted" id="meta">加载中…</div>
+
+    <div class="panel">
+      <h3>下载任务（task_date）</h3>
+      <div id="tasks" class="muted">…</div>
+    </div>
+    <div class="panel">
+      <h3>本地已齐、待 soft 处理</h3>
+      <div id="needSoft" class="muted">…</div>
+    </div>
+    <div class="panel">
+      <h3>自动入队</h3>
+      <div id="auto" class="muted">…</div>
+    </div>
+  </div>
+  <script>
+    function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));}
+    async function main(){
+      const rec = await fetch('../today-recommend.json', {cache:'no-store'}).then(r=>r.json());
+      const q = await fetch('../queue-status.json', {cache:'no-store'}).then(r=>r.ok?r.json():{items:[]}).catch(()=>({items:[]}));
+      document.getElementById('meta').textContent = `生成于 ${rec.generated_at || '-'} · task_date=${rec.task_date || '-'} · 磁盘 /opt 剩余 ${(rec.disk?.opt_avail/1e9||0).toFixed(1)} GB`;
+      const tasks = rec.download_tasks || [];
+      if (!tasks.length) document.getElementById('tasks').textContent = '今日无 task_items';
+      else {
+        document.getElementById('tasks').innerHTML = `<table><thead><tr><th>剧</th><th>平台</th><th>状态</th><th>found/down</th><th>错误</th></tr></thead><tbody>
+          ${tasks.map(t=>`<tr>
+            <td>${esc(t.name)}<br><code>${esc(t.canonical_slug||'')}</code></td>
+            <td>${esc(t.platform||'')}</td>
+            <td>${esc(t.state||'')}</td>
+            <td>${t.found||0}/${t.downloaded||0}</td>
+            <td class="muted">${esc((t.last_error||'').slice(0,120))}</td>
+          </tr>`).join('')}
+        </tbody></table>`;
+      }
+      const need = rec.local_need_soft || [];
+      document.getElementById('needSoft').innerHTML = need.length ? `<table><thead><tr><th>slug</th><th>本地集数</th><th>操作</th></tr></thead><tbody>
+        ${need.map(x=>`<tr>
+          <td><code>${esc(x.slug)}</code></td>
+          <td>${x.local_eps||0}</td>
+          <td>
+            <a class="btn" href="../title/?id=${encodeURIComponent(x.slug)}">详情</a>
+            <a class="btn primary" href="../queue/?enqueue=${encodeURIComponent(x.slug)}">优先处理</a>
+          </td>
+        </tr>`).join('')}
+      </tbody></table>` : '没有待 soft 的本地剧';
+      document.getElementById('auto').innerHTML = (rec.auto_enqueued||[]).length
+        ? (rec.auto_enqueued.map(s=>`<span class="tag">${esc(s)}</span>`).join(' ') + ` · 队列 queued=${q.counts?.queued||0} running=${q.counts?.running||0}`)
+        : '无自动入队';
+    }
+    main().catch(e=>{ document.getElementById('meta').textContent=String(e); });
+  </script>
+</body>
+</html>

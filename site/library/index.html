@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Drama Library · A–Z</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0c11;
+      --panel: #141925;
+      --text: #eef2ff;
+      --muted: #9aa6bf;
+      --line: #2a3142;
+      --accent: #3ddc84;
+      --accent2: #5aa8ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(1000px 520px at 40% -15%, #1a2438, var(--bg));
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 16px 14px 80px; }
+    h1 { margin: 0 0 4px; font-size: 1.25rem; }
+    .sub { color: var(--muted); margin-bottom: 12px; font-size: .92rem; }
+    .panel {
+      background: color-mix(in srgb, var(--panel) 94%, black);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .search-row {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
+    }
+    @media (max-width: 700px) {
+      .search-row { grid-template-columns: 1fr; }
+    }
+    input[type="search"], select {
+      width: 100%;
+      background: #10141d;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 11px 12px;
+      font-size: 1rem;
+    }
+    input[type="search"]:focus, select:focus {
+      outline: none; border-color: var(--accent);
+    }
+    .filters {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center;
+    }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #10141d; border: 1px solid var(--line);
+      border-radius: 999px; padding: 7px 10px; color: var(--muted); font-size: .88rem;
+    }
+    .chip input { accent-color: var(--accent); }
+    .stats { color: var(--muted); font-size: .88rem; margin-top: 8px; }
+
+    .az-bar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; flex-wrap: wrap; gap: 4px;
+      background: color-mix(in srgb, var(--bg) 88%, black);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px;
+      margin-bottom: 12px;
+      backdrop-filter: blur(8px);
+    }
+    .az-bar button {
+      appearance: none;
+      min-width: 32px; height: 32px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 8px;
+      font-size: .85rem;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0 8px;
+    }
+    .az-bar button.has {
+      color: var(--text);
+      background: #10141d;
+      border-color: var(--line);
+    }
+    .az-bar button:hover { color: #fff; border-color: var(--accent); }
+    .az-bar button.active {
+      background: #12241b;
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .az-bar button.all {
+      min-width: 44px;
+      font-size: .8rem;
+    }
+
+    .letter-head {
+      margin: 8px 0 10px;
+      padding: 6px 2px;
+      font-size: 1.15rem;
+      font-weight: 750;
+      color: var(--accent);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .list { display: flex; flex-direction: column; gap: 8px; }
+    .item {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: center;
+      background: #10141d;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .item.playable { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+    .name a {
+      color: inherit;
+      text-decoration: none;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .name a:hover { color: var(--accent); text-decoration: underline; }
+    .name mark {
+      background: color-mix(in srgb, var(--accent) 35%, transparent);
+      color: #fff; border-radius: 4px; padding: 0 2px;
+    }
+    .meta { color: var(--muted); font-size: .86rem; margin-top: 4px; line-height: 1.4; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .tag {
+      font-size: .75rem; border: 1px solid var(--line);
+      border-radius: 999px; padding: 2px 8px; color: var(--muted);
+    }
+    .tag.soft { color: #b7ffd3; border-color: #2f6a49; }
+    .tag.local { color: #cfe3ff; border-color: #35517a; }
+    .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+    a.btn, button.btn {
+      appearance: none; text-align: center; text-decoration: none;
+      background: #0f1520; color: var(--text);
+      border: 1px solid var(--line); border-radius: 10px;
+      padding: 8px 10px; font-size: .88rem; cursor: pointer; min-width: 96px;
+    }
+    a.btn.primary { border-color: var(--accent); background: #12241b; }
+    a.btn:hover, button.btn:hover { border-color: var(--accent2); }
+    a.btn.ghost { color: var(--muted); }
+    .empty { color: var(--muted); padding: 18px 8px; text-align: center; }
+    .topnav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .topnav a {
+      color: var(--muted); text-decoration: none;
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; font-size: .86rem;
+    }
+    .topnav a:hover { color: var(--text); border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div style="max-width:980px;margin:0 auto;padding:10px 14px 0;display:flex;gap:8px;flex-wrap:wrap">
+    <a href="../board/" style="color:#3ddc84">内容榜单</a>
+    <a href="./" style="color:#9aa6bf">剧库</a>
+    <a href="../queue/" style="color:#9aa6bf">字幕队列</a>
+    <a href="../today/" style="color:#9aa6bf">今日推荐</a>
+  </div>
+
+  <div class="wrap">
+    <div class="topnav">
+      <a href="../play/?id=the-devil-s-little-prince-is-hiding-again">Devil Prince 播放</a>
+      <a href="../downloads/Devil-Prince-soft-all.zip">全集 ZIP</a>
+      <a href="../queue/">处理队列</a>
+      <a href="../today/">今日推荐</a>
+    </div>
+    <h1>Drama Library · A–Z</h1>
+    <div class="sub">默认显示当前字母（T）· 可选 ALL · 点剧名/按钮进播放页</div>
+
+    <div class="panel">
+      <div class="search-row">
+        <input id="q" type="search" placeholder="搜索剧名 / slug / 平台（空格多关键词）" />
+        <select id="platform"><option value="">全部平台</option></select>
+        <select id="sort">
+          <option value="has_eps" selected>有集优先</option>
+          <option value="az">A–Z</option>
+          <option value="episodes">集数多→少</option>
+          <option value="recent">最近更新</option>
+          <option value="relevance">相关度</option>
+        </select>
+      </div>
+      <div class="filters">
+        <label class="chip"><input id="onlyPlayable" type="checkbox" /> 仅可播放</label>
+        <label class="chip"><input id="onlyLocal" type="checkbox" /> 仅本地 narto</label>
+        <label class="chip"><input id="onlySoft" type="checkbox" /> 仅 soft-ready</label>
+      </div>
+      <div class="stats" id="stats">加载中…</div>
+    </div>
+
+    <div class="az-bar" id="azBar"></div>
+    <div class="letter-head" id="letterHead">T</div>
+    <div class="list" id="list"></div>
+    <div class="empty" id="empty" hidden>没有匹配结果</div>
+  </div>
+
+  <script>
+    let all = [];
+    // default letter T as requested; ALL shows everything
+    let activeLetter = 'T';
+    const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'.split('');
+
+    const qEl = document.getElementById('q');
+    const platformEl = document.getElementById('platform');
+    const sortEl = document.getElementById('sort');
+    const onlyPlayable = document.getElementById('onlyPlayable');
+    const onlyLocal = document.getElementById('onlyLocal');
+    const onlySoft = document.getElementById('onlySoft');
+    const listEl = document.getElementById('list');
+    const emptyEl = document.getElementById('empty');
+    const statsEl = document.getElementById('stats');
+    const azBar = document.getElementById('azBar');
+    const letterHead = document.getElementById('letterHead');
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function highlight(text, terms) {
+      let out = esc(text);
+      for (const t of terms) {
+        if (!t) continue;
+        const re = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig');
+        out = out.replace(re, '<mark>$1</mark>');
+      }
+      return out;
+    }
+    function playHref(it) {
+      // only soft-ready titles go to player; others have no playable catalog yet
+      if (it && it.play_url) return it.play_url;
+      return '';
+    }
+    function detailHref(it) {
+      const id = it && it.slug ? it.slug : '';
+      if (!id) return '';
+      // title info page (no soft required)
+      return `../title/?id=${encodeURIComponent(id)}`;
+    }
+    function scoreItem(item, terms) {
+      if (!terms.length) return 0;
+      const s = item.search || '';
+      const name = (item.name || '').toLowerCase();
+      const slug = (item.slug || '').toLowerCase();
+      let score = 0;
+      for (const t of terms) {
+        if (name === t) score += 100;
+        else if (name.startsWith(t)) score += 60;
+        else if (name.includes(t)) score += 40;
+        if (slug.includes(t.replace(/\s+/g, '-'))) score += 25;
+        if (s.includes(t)) score += 10;
+        else return -1;
+      }
+      if (item.play_url) score += 15;
+      score += Math.min(20, (item.episodes || 0) / 10);
+      return score;
+    }
+
+    function presentLetters() {
+      // presence based on full catalog (not current filter only)
+      const map = {};
+      for (const it of all) map[it.letter || '#'] = true;
+      return map;
+    }
+
+    function filtered() {
+      const q = (qEl.value || '').trim().toLowerCase();
+      const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+      const platform = platformEl.value;
+      let rows = all.filter(it => {
+        // letter filter only when not ALL and not actively searching
+        if (activeLetter !== 'ALL' && !terms.length) {
+          if ((it.letter || '#') !== activeLetter) return false;
+        }
+        if (platform && (it.platform || '') !== platform) return false;
+        if (onlyPlayable.checked && !it.play_url) return false;
+        if (onlyLocal.checked && !(it.tags || []).includes('local-narto')) return false;
+        if (onlySoft.checked && !(it.tags || []).includes('soft-ready')) return false;
+        const sc = scoreItem(it, terms);
+        it._score = sc;
+        return sc >= 0;
+      });
+
+      const mode = sortEl.value;
+      const hasEps = (it) => Number(it.local_eps || 0) > 0 || !!(it.play_url) || (it.tags || []).includes('soft-ready');
+      rows.sort((a, b) => {
+        // Always bubble titles with local/soft media above pure 0-ep shells
+        // unless user explicitly chose pure A–Z.
+        if (mode !== 'az') {
+          const ha = hasEps(a) ? 1 : 0;
+          const hb = hasEps(b) ? 1 : 0;
+          if (hb !== ha) return hb - ha;
+          if (mode === 'has_eps') {
+            const la = Number(a.local_eps || 0);
+            const lb = Number(b.local_eps || 0);
+            if (lb !== la) return lb - la;
+            const sa = (a.tags || []).includes('soft-ready') ? 1 : 0;
+            const sb = (b.tags || []).includes('soft-ready') ? 1 : 0;
+            if (sb !== sa) return sb - sa;
+            return (a.name || '').localeCompare(b.name || '');
+          }
+        }
+        if (mode === 'episodes') return (b.episodes||0)-(a.episodes||0) || a.name.localeCompare(b.name);
+        if (mode === 'recent') return String(b.last_seen||'').localeCompare(String(a.last_seen||''));
+        if (mode === 'relevance' && terms.length) return (b._score||0)-(a._score||0) || a.name.localeCompare(b.name);
+        // az within current letter/ALL
+        if (activeLetter === 'ALL' || terms.length) {
+          const la = a.letter === '#' ? 'ZZ' : a.letter;
+          const lb = b.letter === '#' ? 'ZZ' : b.letter;
+          return la.localeCompare(lb) || a.name.localeCompare(b.name);
+        }
+        return a.name.localeCompare(b.name);
+      });
+      return { rows, terms };
+    }
+
+    function renderAzBar() {
+      const present = presentLetters();
+      const buttons = [];
+      buttons.push(`<button type="button" class="all ${activeLetter==='ALL'?'active':''}" data-letter="ALL">ALL</button>`);
+      for (const L of LETTERS) {
+        const has = !!present[L];
+        const active = activeLetter === L ? 'active' : '';
+        const hasCls = has ? 'has' : '';
+        buttons.push(`<button type="button" class="${hasCls} ${active}" data-letter="${L}" ${has?'':'disabled'}>${L}</button>`);
+      }
+      azBar.innerHTML = buttons.join('');
+      azBar.querySelectorAll('button[data-letter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (btn.disabled) return;
+          activeLetter = btn.dataset.letter;
+          // clear search when switching letter for focused browsing
+          // keep search if user is searching
+          syncUrl();
+          render();
+        });
+      });
+    }
+
+    function render() {
+      const { rows, terms } = filtered();
+      listEl.innerHTML = '';
+      emptyEl.hidden = rows.length > 0;
+
+      const letterLabel = activeLetter === 'ALL' ? 'ALL' : (activeLetter === '#' ? '# 其他' : activeLetter);
+      letterHead.textContent = terms.length
+        ? `搜索结果（${rows.length}）`
+        : `${letterLabel}（${rows.length}）`;
+
+      statsEl.textContent = terms.length
+        ? `搜索显示 ${rows.length} / ${all.length} · 可播放 ${all.filter(x => x.play_url).length}`
+        : `字母 ${letterLabel}：${rows.length} 部 · 全库 ${all.length} · 可播放 ${all.filter(x => x.play_url).length}`;
+
+      renderAzBar();
+
+      const frag = document.createDocumentFragment();
+      // when ALL, optionally group headers
+      if (activeLetter === 'ALL' && !terms.length) {
+        const groups = {};
+        for (const it of rows) (groups[it.letter || '#'] ||= []).push(it);
+        for (const L of LETTERS) {
+          const items = groups[L] || [];
+          if (!items.length) continue;
+          const h = document.createElement('div');
+          h.className = 'letter-head';
+          h.textContent = L === '#' ? '# 其他' : L;
+          frag.appendChild(h);
+          items.forEach(it => frag.appendChild(renderItem(it, terms)));
+        }
+      } else {
+        rows.forEach(it => frag.appendChild(renderItem(it, terms)));
+      }
+      listEl.appendChild(frag);
+    }
+
+    function renderItem(it, terms) {
+      const div = document.createElement('div');
+      div.className = 'item' + (it.play_url ? ' playable' : '');
+      const hrefPlay = playHref(it);
+      const hrefDetail = detailHref(it);
+      const tags = (it.tags || []).map(t => {
+        const cls = t.includes('soft') ? 'soft' : (t.includes('local') ? 'local' : '');
+        return `<span class="tag ${cls}">${esc(t)}</span>`;
+      }).join('');
+      // soft-ready: title + button go to player
+      // otherwise: title/button go to title info page (no catalog 404)
+      const primaryHref = hrefPlay || hrefDetail;
+      const titleHtml = primaryHref
+        ? `<a href="${esc(primaryHref)}">${highlight(it.name || it.slug, terms)}</a>`
+        : highlight(it.name || it.slug, terms);
+      let actionBtn = '';
+      if (hrefPlay) {
+        actionBtn = `<a class="btn primary" href="${esc(hrefPlay)}">播放</a>`;
+      } else if (hrefDetail) {
+        actionBtn = `<a class="btn ghost" href="${esc(hrefDetail)}">详情</a>`;
+      } else {
+        actionBtn = `<button class="btn" type="button" disabled>无 slug</button>`;
+      }
+      // priority queue request (worker watches UI requests + queue page)
+      if (it.slug) {
+        actionBtn += `<button class="btn" type="button" data-enqueue="${esc(it.slug)}">优先处理</button>`;
+      }
+      div.innerHTML = `
+        <div>
+          <div class="name">${titleHtml}</div>
+          <div class="meta">
+            ${esc(it.platform || 'unknown')} · ${it.episodes || 0} 集
+            ${it.local_eps ? ` · 本地 ${it.local_eps}` : ''}
+            ${it.mb ? ` · ${it.mb} MB` : ''}
+            ${it.slug ? `<br><code>${highlight(it.slug, terms)}</code>` : ''}
+          </div>
+          <div class="tags">${tags}</div>
+        </div>
+        <div class="actions">${actionBtn}</div>`;
+      div.addEventListener('click', (e) => {
+        if (e.target.closest('a,button')) return;
+        if (primaryHref) location.href = primaryHref;
+      });
+      return div;
+    }
+
+    function syncUrl() {
+      const usp = new URLSearchParams();
+      if (qEl.value) usp.set('q', qEl.value);
+      if (activeLetter && activeLetter !== 'T') usp.set('letter', activeLetter);
+      // always persist letter if not default? keep letter always for shareability
+      usp.set('letter', activeLetter);
+      if (onlyPlayable.checked) usp.set('only', 'playable');
+      const qs = usp.toString();
+      history.replaceState(null, '', qs ? `${location.pathname}?${qs}` : location.pathname);
+    }
+
+    function debounce(fn, ms) {
+      let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+    }
+
+    async function init() {
+      const res = await fetch('./library.json', { cache: 'no-store' });
+      const data = await res.json();
+      all = data.items || [];
+
+      const platforms = [...new Set(all.map(x => x.platform).filter(Boolean))].sort();
+      platforms.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p; opt.textContent = p;
+        platformEl.appendChild(opt);
+      });
+
+      const usp = new URLSearchParams(location.search);
+      if (usp.get('q')) qEl.value = usp.get('q');
+      if (usp.get('only') === 'playable') onlyPlayable.checked = true;
+      // default letter T; allow ?letter=ALL or A-Z
+      const letter = (usp.get('letter') || 'T').toUpperCase();
+      if (letter === 'ALL' || LETTERS.includes(letter)) activeLetter = letter;
+      else activeLetter = 'T';
+
+      const rerender = debounce(() => {
+        // when user types search, keep letter but search across all
+        syncUrl();
+        render();
+      }, 120);
+
+      qEl.addEventListener('input', rerender);
+      platformEl.addEventListener('change', () => { syncUrl(); render(); });
+      sortEl.addEventListener('change', render);
+      onlyPlayable.addEventListener('change', () => { syncUrl(); render(); });
+      onlyLocal.addEventListener('change', render);
+      onlySoft.addEventListener('change', render);
+
+      render();
+    }
+
+    
+    // ENQUEUE_API
+    document.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-enqueue]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const slug = btn.getAttribute('data-enqueue');
+      btn.disabled = true;
+      btn.textContent = '入队中…';
+      try {
+        const api = `${location.protocol}//${location.hostname}:8075/enqueue?slug=${encodeURIComponent(slug)}&priority=10&source=ui`;
+        const r = await fetch(api, { method: 'GET' });
+        const j = await r.json();
+        if (!j.ok) throw new Error(j.error || 'enqueue failed');
+        btn.textContent = '已入队';
+        // optional toast
+        alert(`已加入优先队列：${slug}\n状态：${j.item?.status || ''}`);
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '优先处理';
+        alert('入队失败：' + err + '\n可打开 /queue/ 查看，或服务器执行 soft_queue.py enqueue');
+      }
+    }, true);
+
+    init().catch(err => { statsEl.textContent = '库加载失败: ' + err; });
+  </script>
+</body>
+</html>

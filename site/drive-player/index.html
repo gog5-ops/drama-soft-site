@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url=../play/?id=the-devil-s-little-prince-is-hiding-again">
+<title>Redirect</title>
+<p>播放页已组件化，正在跳转…</p>
+<p><a href="../play/?id=the-devil-s-little-prince-is-hiding-again">打开通用播放页</a></p>
+<script>
+const usp = new URLSearchParams(location.search);
+const batch = usp.get('batch') || '';
+let url = '../play/?id=the-devil-s-little-prince-is-hiding-again';
+if (batch) url += '&batch=' + encodeURIComponent(batch);
+location.replace(url);
+</script>
