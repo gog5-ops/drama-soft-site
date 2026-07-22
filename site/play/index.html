@@ -216,13 +216,21 @@
     let rawEpisodes = [];
     let batches = [];
     let idx = 0;
-    let mode = (params.get("mode") || "soft");
     const rootBase = new URL('../', location.href); // delivery-soft root
 
     function asset(path) {
       if (!path) return '#';
       if (/^https?:\/\//i.test(path)) return path;
       return new URL(path.replace(/^\//, ''), rootBase).href;
+    }
+    // A video src pointing at Drive/CDN is cross-origin; the gateway-served
+    // (local) video and the .vtt resolve to this page's origin.
+    function isCrossOrigin(url) {
+      try { return new URL(url, location.href).origin !== location.origin; }
+      catch (_) { return false; }
+    }
+    function videoSourceLabel(url) {
+      return isCrossOrigin(url) ? '网盘/CDN 直出' : '本地网关';
     }
     function setStatus(t) { statusEl.textContent = t; }
     function setError(t) {
@@ -283,12 +291,16 @@
       if (i < 0 || i >= batches.length) return;
       idx = i;
       const b = batches[i];
-      const isRaw = (b.mode === 'raw') || mode === 'raw' || !b.vtt;
+      // Subtitles are decoupled from raw/soft mode: a <track> is attached
+      // whenever a same-origin .vtt exists — even when the video src is a
+      // cross-origin Drive/CDN link. (Browsers block a cross-origin <track>,
+      // so the .vtt must stay same-origin; the catalog keeps it relative.)
+      const hasVtt = !!b.vtt;
       localStorage.setItem(`soft-player-batch:${titleId}`, b.id);
-      // keep URL shareable
+      // keep URL shareable (mode now only labels the batch, not subtitle state)
       const usp = new URLSearchParams(location.search);
       usp.set('id', titleId);
-      usp.set('mode', isRaw ? 'raw' : 'soft');
+      usp.set('mode', hasVtt ? 'soft' : 'raw');
       usp.set('batch', b.id);
       history.replaceState(null, '', `${location.pathname}?${usp.toString()}`);
 
@@ -297,30 +309,39 @@
       nowTitle.textContent = b.title || b.id;
       nowMeta.textContent = b.meta || '';
       const videoUrl = asset(b.video || b.stream || '');
-      const vttUrl = b.vtt ? asset(b.vtt) : '';
+      const localUrl = b.video_local ? asset(b.video_local) : '';
+      const vttUrl = hasVtt ? asset(b.vtt) : '';
       const srtUrl = b.srt ? asset(b.srt) : '';
       const zipUrl = b.zip ? asset(b.zip) : '';
+      const externalVideo = isCrossOrigin(videoUrl);
 
+      // Precheck: skip HEAD/Range only for external (Drive/CDN) video — that
+      // cross-origin fetch is blocked by CORS and used to false-flag the video
+      // as unreachable. Let <video> load it directly and rely on onerror + the
+      // local fallback below. Same-origin video and the same-origin .vtt are
+      // still prechecked.
       let vOk = true, tOk = true;
-      if (isRaw) {
-        // Drive raw stream may not support HEAD from browser; don't block UI
+      if (externalVideo) {
         vOk = !!videoUrl;
-        tOk = true;
-        setOk('原片模式：Google Drive 单集（无字幕轨）');
       } else {
-        [vOk, tOk] = await Promise.all([headOk(videoUrl), headOk(vttUrl)]);
-        if (!vOk) setError(`视频不可访问: ${videoUrl}`);
-        else if (!tOk) setError(`字幕不可访问: ${vttUrl}`);
-        else setOk('资源可用：视频 + 字幕');
+        vOk = await headOk(videoUrl);
       }
+      if (vttUrl) tOk = await headOk(vttUrl);
+
+      if (!vOk) setError(`视频不可访问: ${videoUrl}`);
+      else if (vttUrl && !tOk) setOk('视频可用；同源字幕暂不可访问（仍可播放）');
+      else if (vttUrl) setOk('资源可用：视频 + 同源字幕');
+      else setOk('资源可用：视频（无字幕轨）');
 
       clearTracks();
       player.pause();
       player.removeAttribute('src');
       while (player.firstChild) player.removeChild(player.firstChild);
 
-      player.src = videoUrl;
-      if (!isRaw && vttUrl) {
+      let currentSrc = videoUrl;
+      let usedFallback = false;
+      player.src = currentSrc;
+      if (vttUrl) {
         const track = document.createElement('track');
         track.kind = 'subtitles'; track.label = '中文'; track.srclang = 'zh';
         track.src = vttUrl; track.default = true;
@@ -346,13 +367,37 @@
       btnPrev.disabled = idx <= 0;
       btnNext.disabled = idx >= batches.length - 1;
 
+      const writeStatus = () => {
+        setStatus(
+          `${catalog.title}\n${b.title || b.id}\n` +
+          `视频源: ${videoSourceLabel(currentSrc)}${usedFallback ? '（已回退本地）' : ''}\n` +
+          `字幕: ${vttUrl ? '同源 VTT 已挂载' : '无'}\n` +
+          `视频: ${currentSrc}\n` +
+          (vttUrl ? `字幕文件: ${vttUrl}\n` : '') +
+          `倍速: ${player.playbackRate}×\n时长: ${Math.round(player.duration||0)}s`
+        );
+      };
+
       applySpeed();
       player.load();
-      player.onloadedmetadata = () => {
-        applySubs();
-        setStatus(`${catalog.title}\n${b.title || b.id}\n模式: ${isRaw ? 'raw 单集无字幕' : 'soft 合集有字幕'}\n视频: ${videoUrl}\n${isRaw ? '' : '字幕: ' + vttUrl + '\\n'}倍速: ${player.playbackRate}×\n时长: ${Math.round(player.duration||0)}s`);
+      player.onloadedmetadata = () => { applySubs(); writeStatus(); };
+      player.onerror = () => {
+        // External video failed to load → fall back to the same-origin local
+        // copy (video_local) if the catalog kept one, then report it.
+        if (localUrl && !usedFallback && currentSrc !== localUrl) {
+          usedFallback = true;
+          currentSrc = localUrl;
+          setError('');
+          setOk('网盘视频不可用，已回退本地网关视频');
+          dlVideo.href = currentSrc;
+          applySpeed();
+          player.src = currentSrc;
+          player.load();
+          if (autoplay) player.play().catch(() => {});
+        } else {
+          setError('视频播放失败，可下载或 Drive 打开。');
+        }
       };
-      player.onerror = () => setError('视频播放失败，可下载或 Drive 打开。');
 
       if (autoplay) { try { await player.play(); } catch (_) {} }
     }
