@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -68,6 +69,9 @@ PUBLIC_EXACT = {
     "/api/me",
     "/api/login",
     "/api/logout",
+    "/api/visit",       # privacy-preserving visitor stats (guests included)
+    "/api/heartbeat",
+    "/api/stats",
     "/favicon.ico",
 }
 PUBLIC_PREFIX = (
@@ -118,6 +122,143 @@ MIME = {
     ".txt": "text/plain; charset=utf-8",
     ".zip": "application/zip",
 }
+
+
+# --- Privacy-preserving visitor stats (issue #3: IP-based dedup) -------------
+# Visitor identity for today/total/online is a salted HMAC of the effective
+# public client IP. Only the hash is stored; plaintext IP/User-Agent are never
+# retained. Isolated stats.db; every path is fail-safe so it can never block
+# or break login/library/playback.
+#
+# Schema is explicitly versioned: legacy `visitors`/`daily`/`online` tables
+# (first-party-cookie dedup, pre-issue#3) are preserved untouched for
+# audit/rollback. All new reads/writes go through the `*_ip_v1` tables so
+# cookie history and IP history are never mixed.
+STATS_DB = DATA / "stats.db"
+STATS_SALT_FILE = DATA / "stats-salt"
+ONLINE_WINDOW = 300  # seconds; "current online" = heartbeat within 5 minutes
+VISITOR_CAP = int(os.environ.get("DRAMA_VISITOR_CAP", "50"))  # max concurrent active visitors
+IP_STATS_VERSION = "ip-v1"
+LOOPBACK_ADDRS = {"127.0.0.1", "::1"}
+_STATS_SALT = None
+
+
+def stats_salt() -> str:
+    global _STATS_SALT
+    if _STATS_SALT:
+        return _STATS_SALT
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        if STATS_SALT_FILE.exists():
+            _STATS_SALT = STATS_SALT_FILE.read_text().strip()
+        if not _STATS_SALT:
+            _STATS_SALT = secrets.token_hex(32)
+            STATS_SALT_FILE.write_text(_STATS_SALT)
+            os.chmod(STATS_SALT_FILE, 0o600)
+    except Exception:
+        _STATS_SALT = "ephemeral-salt"
+    return _STATS_SALT
+
+
+def shash(v: str) -> str:
+    return hmac.new(stats_salt().encode(), (v or "").encode(), hashlib.sha256).hexdigest()
+
+
+def normalize_ip(raw: str | None) -> str | None:
+    """Parse+normalize a client IP string via Python `ipaddress`.
+
+    Returns the canonical string form (e.g. IPv6 fully compressed) or None if
+    `raw` is missing/unparseable. A trailing zone id (e.g. "fe80::1%eth0") is
+    stripped before parsing since `ipaddress` predates zone-id support."""
+    if not raw:
+        return None
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    if "%" in candidate:
+        candidate = candidate.split("%", 1)[0]
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def effective_client_ip(peer_addr: str, cf_connecting_ip: str | None) -> str:
+    """Effective public client IP used for visitor identity.
+
+    `CF-Connecting-IP` is trusted ONLY when the TCP peer is loopback
+    (127.0.0.1 / ::1) — that is the local `cloudflared` process, the one
+    trusted proxy in front of this gateway. Any other (direct) peer is
+    treated as untrusted and forwarded headers are ignored entirely, so a
+    direct connection cannot spoof its identity via that header. Invalid
+    values (unparseable peer or header) fall back safely to the raw peer
+    address string.
+    """
+    peer_norm = normalize_ip(peer_addr)
+    peer_is_loopback = bool(peer_norm) and ipaddress.ip_address(peer_norm).is_loopback
+    if peer_is_loopback:
+        header_norm = normalize_ip(cf_connecting_ip)
+        if header_norm:
+            return header_norm
+    return peer_norm or peer_addr
+
+
+def stats_db() -> sqlite3.Connection:
+    DATA.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(STATS_DB, timeout=5)
+    con.execute("PRAGMA journal_mode=WAL")
+    # Legacy (pre-issue#3) cookie-dedup tables: kept for audit/rollback only.
+    # Nothing in this file writes to them anymore.
+    con.execute("CREATE TABLE IF NOT EXISTS visitors(vh TEXT PRIMARY KEY, first_day TEXT, last REAL)")
+    con.execute("CREATE TABLE IF NOT EXISTS daily(day TEXT, vh TEXT, PRIMARY KEY(day, vh))")
+    con.execute("CREATE TABLE IF NOT EXISTS online(sh TEXT PRIMARY KEY, last REAL)")
+    # Versioned IP-dedup tables (issue #3): authoritative for /api/stats.
+    con.execute("CREATE TABLE IF NOT EXISTS visitors_ip_v1(ih TEXT PRIMARY KEY, first_day TEXT, last REAL)")
+    con.execute("CREATE TABLE IF NOT EXISTS daily_ip_v1(day TEXT, ih TEXT, PRIMARY KEY(day, ih))")
+    con.execute("CREATE TABLE IF NOT EXISTS online_ip_v1(ih TEXT PRIMARY KEY, last REAL)")
+    return con
+
+
+def try_admit_slot(ih: str, is_admin: bool) -> bool:
+    """Atomically ensure this IP identity holds an active visitor slot within
+    the 5-minute heartbeat window. Admin is exempt (always admitted, never
+    counted). Returns False ONLY when a NEW identity would push active
+    visitors over VISITOR_CAP. Uses BEGIN IMMEDIATE so simultaneous arrivals
+    cannot both slip past the cap. Fail-open on any stats-db error — a
+    transient DB fault must never lock the whole site out."""
+    if is_admin or not ih:
+        return True
+    now = time.time()
+    try:
+        con = stats_db()
+    except Exception:
+        return True
+    con.isolation_level = None  # manage transactions explicitly
+    try:
+        # Fast path: refresh an already-active slot; no cap check needed.
+        cur = con.execute("UPDATE online_ip_v1 SET last=? WHERE ih=? AND last>?",
+                          (now, ih, now - ONLINE_WINDOW))
+        if cur.rowcount > 0:
+            return True
+        # Slow path: a new/expired identity — atomically re-check cap and reserve.
+        con.execute("BEGIN IMMEDIATE")
+        active = con.execute("SELECT COUNT(*) FROM online_ip_v1 WHERE last>?",
+                             (now - ONLINE_WINDOW,)).fetchone()[0]
+        if active >= VISITOR_CAP:
+            con.execute("ROLLBACK")
+            return False
+        con.execute("INSERT INTO online_ip_v1(ih,last) VALUES(?,?) "
+                    "ON CONFLICT(ih) DO UPDATE SET last=excluded.last", (ih, now))
+        con.execute("COMMIT")
+        return True
+    except Exception:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        return True
+    finally:
+        con.close()
 
 
 def db() -> sqlite3.Connection:
@@ -274,6 +415,19 @@ def required_role_for(path: str) -> str:
 
 def role_ok(user_role: str, need: str) -> bool:
     return ROLE_LEVEL.get(user_role, 0) >= ROLE_LEVEL.get(need, 0)
+
+
+CAPACITY_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>访客已满</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+background:radial-gradient(900px 500px at 50% -10%,#1a2438,#0a0c11);color:#eef2ff;
+font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+.card{max-width:440px;text-align:center;padding:30px 26px;border:1px solid #2a3142;border-radius:16px;background:#141925}
+.big{font-size:2.2rem;margin:0 0 10px}.muted{color:#9aa6bf;line-height:1.7;font-size:.95rem}</style></head>
+<body><div class="card"><div class="big">🈵 访客已满</div>
+<p class="muted">当前在线访客已达上限（50 人）。<br>请稍后再试——约 5 分钟后会有空位释放。</p>
+<p class="muted">现有访客可继续观看，刷新页面不会占用新名额。</p></div></body></html>"""
 
 
 LOGIN_HTML = """<!doctype html>
@@ -568,6 +722,54 @@ class Handler(BaseHTTPRequestHandler):
             return True, need, user
         return False, need, user
 
+    def _cookie(self, name: str) -> str:
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+            m = c.get(name)
+            return m.value if m else ""
+        except Exception:
+            return ""
+
+    def _effective_ip(self) -> str:
+        """Effective public client IP for this request (see effective_client_ip)."""
+        peer = self.client_address[0] if self.client_address else ""
+        return effective_client_ip(peer, self.headers.get("CF-Connecting-IP"))
+
+    def _visitor_ih(self) -> str:
+        """Salted-HMAC visitor identity for this request's effective IP.
+        Same public IP => same slot, regardless of cookies/browsers/tabs."""
+        ip = self._effective_ip()
+        return shash("ip:" + ip) if ip else ""
+
+    def _capacity_response(self):
+        body = CAPACITY_HTML.encode("utf-8")
+        try:
+            self.send_response(429)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Retry-After", "120")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception:
+            pass
+
+    def _admit_gate(self, path: str) -> bool:
+        """Concurrent-visitor cap at the admission boundary. Blocks only a NEW
+        non-admin AUTHENTICATED visitor on a protected path when at capacity.
+        Guests are redirected to login (capped there), admin is exempt, public
+        paths pass. Directly opening a protected URL is not a bypass — protected
+        content requires a session, and both login and access are capped."""
+        if required_role_for(path) != "user":
+            return True
+        user = self._user()
+        if user.get("role") != "user":  # guest -> login gate; admin -> exempt
+            return True
+        if try_admit_slot(self._visitor_ih(), False):
+            return True
+        self._capacity_response()
+        return False
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", "*"))
@@ -579,6 +781,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         path = u.path
+        if not self._admit_gate(path):
+            return  # at capacity — 429 page already sent
         if path == "/api/login":
             data = self._read_json()
             username = (data.get("username") or "").strip()
@@ -803,6 +1007,9 @@ sys.exit(p.returncode)
         path = unquote(u.path)
         qs = parse_qs(u.query)
 
+        if not self._admit_gate(path):
+            return  # at capacity — 429 page already sent
+
         # auth pages
         if path == "/login":
             self._html(200, LOGIN_HTML)
@@ -832,6 +1039,52 @@ sys.exit(p.returncode)
         if path == "/api/me":
             user = self._user()
             self._json(200, {"ok": True, "user": user if user["role"] != "guest" else None, "role": user["role"], "max_users": MAX_USERS})
+            return
+        if path == "/api/stats":
+            # Fail-safe: any error returns ok:false so the UI hides the stats;
+            # never blocks login/library/playback. Reads only the versioned
+            # IP-dedup tables — legacy cookie tables are never consulted here.
+            try:
+                import datetime as _dt
+                today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+                now = time.time()
+                con = stats_db()
+                total = con.execute("SELECT COUNT(*) FROM visitors_ip_v1").fetchone()[0]
+                tday = con.execute("SELECT COUNT(*) FROM daily_ip_v1 WHERE day=?", (today,)).fetchone()[0]
+                online = con.execute("SELECT COUNT(*) FROM online_ip_v1 WHERE last>?", (now - ONLINE_WINDOW,)).fetchone()[0]
+                con.close()
+                self._json(200, {"ok": True, "today": tday, "total": total,
+                                 "online": max(1, online), "limit": VISITOR_CAP,
+                                 "remaining": max(0, VISITOR_CAP - online),
+                                 "version": IP_STATS_VERSION})
+            except Exception:
+                self._json(200, {"ok": False})
+            return
+        if path in ("/api/visit", "/api/heartbeat"):
+            # Fail-safe: any error still returns ok:true-shaped 200 so the
+            # front end never treats a stats hiccup as a site outage.
+            try:
+                import datetime as _dt
+                ih = self._visitor_ih()
+                today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+                now = time.time()
+                # Cap-aware active-slot upsert (admin exempt); its own atomic tx,
+                # done BEFORE opening the stats con to avoid a self write-lock.
+                try_admit_slot(ih, self._user().get("role") == "admin")
+                con = stats_db()
+                if path == "/api/visit" and ih:
+                    con.execute("INSERT INTO visitors_ip_v1(ih,first_day,last) VALUES(?,?,?) "
+                                "ON CONFLICT(ih) DO UPDATE SET last=excluded.last", (ih, today, now))
+                    con.execute("INSERT OR IGNORE INTO daily_ip_v1(day,ih) VALUES(?,?)", (today, ih))
+                con.execute("DELETE FROM online_ip_v1 WHERE last<?", (now - ONLINE_WINDOW * 3,))
+                con.commit()
+                con.close()
+                self._json(200, {"ok": True})
+            except Exception:
+                try:
+                    self._json(200, {"ok": False})
+                except Exception:
+                    pass
             return
         if path == "/api/wishlist":
             ok, need, user = self._check(path)
