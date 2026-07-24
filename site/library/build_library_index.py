@@ -50,6 +50,51 @@ def soft_ep_count(catalog: dict) -> int:
     return mx
 
 
+def read_counts(catalog: dict) -> tuple[int, int, int]:
+    """Read real (not placeholder) episode subtitle counts from a title catalog.
+
+    `episode_counts` is written by publish_singles.py (runtime, not in this repo)
+    and already excludes placeholder/invalid subtitles from `playable_subtitled` —
+    we only read it, never re-derive subtitle validity here.
+    """
+
+    def _int(v: object) -> int:
+        try:
+            return int(v or 0)
+        except Exception:
+            return 0
+
+    ec = catalog.get("episode_counts") or {}
+    ready = _int(ec.get("playable_subtitled"))
+    pending = _int(ec.get("playable_pending_subtitle"))
+    missing = _int(ec.get("missing"))
+    return ready, pending, missing
+
+
+def classify_coverage(ready: int, pending: int) -> str:
+    """Normalize subtitle coverage per issue#2 definitions.
+
+    playable = ready + pending (NOT total; total also includes missing/no-media eps).
+    Titles with no playable media are never "full" — they keep the no_media bucket.
+    """
+    playable = ready + pending
+    if playable == 0:
+        return "no_media"
+    if ready == 0:
+        return "none"
+    if pending == 0:
+        return "full"
+    return "partial"
+
+
+def effective_soft_eps(catalog: dict, ready: int, pending: int) -> int:
+    """Singles-mode catalogs have no local_eps/batches, so soft_ep_count() alone
+    undercounts (renders "0 集") even when playable episodes exist. Use the larger
+    of the batch-derived count and the real playable count.
+    """
+    return max(soft_ep_count(catalog), ready + pending)
+
+
 def load_soft_players() -> dict:
     """Discover soft-ready titles from titles/registry.json and titles/*/catalog.json."""
     players = {}
@@ -76,7 +121,8 @@ def load_soft_players() -> dict:
             except Exception:
                 continue
             rid = c.get("id") or p.parent.name
-            soft_eps = soft_ep_count(c)
+            ready, pending, missing = read_counts(c)
+            soft_eps = effective_soft_eps(c, ready, pending)
             # sum soft mp4 sizes if present (via symlink targets under titles/<slug>/EP*)
             soft_bytes = 0
             for b in c.get("batches") or []:
@@ -96,6 +142,10 @@ def load_soft_players() -> dict:
                 "batch_count": len(c.get("batches") or []),
                 "soft_eps": soft_eps,
                 "soft_bytes": soft_bytes,
+                "subtitle_ready": ready,
+                "subtitle_pending": pending,
+                "subtitle_total": ready + pending,
+                "subtitle_coverage": classify_coverage(ready, pending),
             }
     return players
 
@@ -186,6 +236,12 @@ def main() -> int:
     for slug, meta in soft_players.items():
         soft_eps = int(meta.get("soft_eps") or 0)
         soft_bytes = int(meta.get("soft_bytes") or 0)
+        subtitle_fields = {
+            "subtitle_ready": int(meta.get("subtitle_ready") or 0),
+            "subtitle_pending": int(meta.get("subtitle_pending") or 0),
+            "subtitle_total": int(meta.get("subtitle_total") or 0),
+            "subtitle_coverage": meta.get("subtitle_coverage") or "no_media",
+        }
         if slug not in by_slug:
             by_slug[slug] = {
                 "slug": slug,
@@ -200,6 +256,7 @@ def main() -> int:
                 "local_eps": soft_eps,
                 "play_url": meta["play_url"],
                 "tags": list(meta["tags"]),
+                **subtitle_fields,
             }
         else:
             by_slug[slug]["play_url"] = meta["play_url"]
@@ -217,9 +274,15 @@ def main() -> int:
                     by_slug[slug]["episodes"] = soft_eps
             if soft_bytes > 0 and int(by_slug[slug].get("bytes") or 0) == 0:
                 by_slug[slug]["bytes"] = soft_bytes
+            by_slug[slug].update(subtitle_fields)
 
     items = []
     for d in by_slug.values():
+        # non-soft-player entries (no catalog.json) never got subtitle counts above
+        d.setdefault("subtitle_ready", 0)
+        d.setdefault("subtitle_pending", 0)
+        d.setdefault("subtitle_total", 0)
+        d.setdefault("subtitle_coverage", "no_media")
         d["mb"] = round((d.get("bytes") or 0) / 1e6, 1)
         d["letter"] = letter_of(d.get("name") or d.get("slug") or "")
         d["search"] = " ".join(
@@ -248,11 +311,17 @@ def main() -> int:
         letters.setdefault(it["letter"], 0)
         letters[it["letter"]] += 1
 
+    coverage_counts = {"none": 0, "partial": 0, "full": 0, "no_media": 0}
+    for it in items:
+        cov = it.get("subtitle_coverage") or "no_media"
+        coverage_counts[cov] = coverage_counts.get(cov, 0) + 1
+
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "count": len(items),
         "playable": sum(1 for x in items if x.get("play_url")),
         "letters": letters,
+        "coverage_counts": coverage_counts,
         "items": items,
     }
     (OUT / "library.json").write_text(

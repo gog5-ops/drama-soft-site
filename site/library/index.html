@@ -143,6 +143,20 @@
     }
     .tag.soft { color: #b7ffd3; border-color: #2f6a49; }
     .tag.local { color: #cfe3ff; border-color: #35517a; }
+    .tag.sub-none { color: #ffb4b4; border-color: #6a2f2f; }
+    .tag.sub-partial { color: #ffe29a; border-color: #6a5a2f; }
+    .tag.sub-full { color: #b7ffd3; border-color: #2f6a49; }
+    .sub-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .sub-chip {
+      appearance: none; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #10141d; border: 1px solid var(--line);
+      border-radius: 999px; padding: 7px 10px; color: var(--muted); font-size: .88rem;
+    }
+    .sub-chip:hover { border-color: var(--accent2); }
+    .sub-chip.active {
+      color: var(--accent); border-color: var(--accent); background: #12241b;
+    }
     .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
     a.btn, button.btn {
       appearance: none; text-align: center; text-decoration: none;
@@ -197,6 +211,12 @@
         <label class="chip"><input id="onlyLocal" type="checkbox" /> 仅本地 narto</label>
         <label class="chip"><input id="onlySoft" type="checkbox" /> 仅 soft-ready</label>
       </div>
+      <div class="sub-filters" id="subFilters">
+        <button type="button" class="sub-chip" data-sub="all">全部</button>
+        <button type="button" class="sub-chip" data-sub="none">无字幕</button>
+        <button type="button" class="sub-chip" data-sub="partial">部分字幕</button>
+        <button type="button" class="sub-chip" data-sub="full">全字幕</button>
+      </div>
       <div class="stats" id="stats">加载中…</div>
     </div>
 
@@ -210,6 +230,10 @@
     let all = [];
     // default letter T as requested; ALL shows everything
     let activeLetter = 'T';
+    // subtitle coverage filter; persisted as ?sub= (omitted when 'all')
+    let subFilter = 'all';
+    const SUB_FILTERS = ['all', 'none', 'partial', 'full'];
+    const SUB_LABELS = { all: '全部', none: '无字幕', partial: '部分字幕', full: '全字幕' };
     const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'.split('');
 
     const qEl = document.getElementById('q');
@@ -218,6 +242,7 @@
     const onlyPlayable = document.getElementById('onlyPlayable');
     const onlyLocal = document.getElementById('onlyLocal');
     const onlySoft = document.getElementById('onlySoft');
+    const subFiltersEl = document.getElementById('subFilters');
     const listEl = document.getElementById('list');
     const emptyEl = document.getElementById('empty');
     const statsEl = document.getElementById('stats');
@@ -277,7 +302,9 @@
       const q = (qEl.value || '').trim().toLowerCase();
       const terms = q ? q.split(/\s+/).filter(Boolean) : [];
       const platform = platformEl.value;
-      let rows = all.filter(it => {
+      // base predicate excludes the subtitle-coverage filter itself, so chip
+      // counts reflect "how many in each bucket given the OTHER active filters"
+      let base = all.filter(it => {
         // letter filter only when not ALL and not actively searching
         if (activeLetter !== 'ALL' && !terms.length) {
           if ((it.letter || '#') !== activeLetter) return false;
@@ -290,6 +317,16 @@
         it._score = sc;
         return sc >= 0;
       });
+
+      const subCounts = { all: base.length, none: 0, partial: 0, full: 0 };
+      for (const it of base) {
+        const cov = it.subtitle_coverage || 'no_media';
+        if (cov === 'none' || cov === 'partial' || cov === 'full') subCounts[cov]++;
+      }
+
+      let rows = subFilter === 'all'
+        ? base
+        : base.filter(it => (it.subtitle_coverage || 'no_media') === subFilter);
 
       const mode = sortEl.value;
       const hasEps = (it) => Number(it.local_eps || 0) > 0 || !!(it.play_url) || (it.tags || []).includes('soft-ready');
@@ -321,7 +358,7 @@
         }
         return a.name.localeCompare(b.name);
       });
-      return { rows, terms };
+      return { rows, terms, subCounts };
     }
 
     function renderAzBar() {
@@ -347,10 +384,19 @@
       });
     }
 
+    function renderSubFilters(subCounts) {
+      subFiltersEl.querySelectorAll('button[data-sub]').forEach(btn => {
+        const key = btn.dataset.sub;
+        btn.classList.toggle('active', subFilter === key);
+        btn.textContent = `${SUB_LABELS[key]} (${subCounts[key] ?? 0})`;
+      });
+    }
+
     function render() {
-      const { rows, terms } = filtered();
+      const { rows, terms, subCounts } = filtered();
       listEl.innerHTML = '';
       emptyEl.hidden = rows.length > 0;
+      renderSubFilters(subCounts);
 
       const letterLabel = activeLetter === 'ALL' ? 'ALL' : (activeLetter === '#' ? '# 其他' : activeLetter);
       letterHead.textContent = terms.length
@@ -383,6 +429,15 @@
       listEl.appendChild(frag);
     }
 
+    function coverageBadge(it) {
+      const cov = it.subtitle_coverage || 'no_media';
+      if (cov === 'no_media') return '';
+      const ready = it.subtitle_ready || 0;
+      const total = it.subtitle_total || 0;
+      const label = cov === 'none' ? '无字幕' : (cov === 'full' ? '全字幕' : '中文字幕');
+      return `<span class="tag sub-${cov}">${esc(label)} ${ready}/${total}</span>`;
+    }
+
     function renderItem(it, terms) {
       const div = document.createElement('div');
       div.className = 'item' + (it.play_url ? ' playable' : '');
@@ -391,7 +446,7 @@
       const tags = (it.tags || []).map(t => {
         const cls = t.includes('soft') ? 'soft' : (t.includes('local') ? 'local' : '');
         return `<span class="tag ${cls}">${esc(t)}</span>`;
-      }).join('');
+      }).join('') + coverageBadge(it);
       // soft-ready: title + button go to player
       // otherwise: title/button go to title info page (no catalog 404)
       const primaryHref = hrefPlay || hrefDetail;
@@ -436,6 +491,7 @@
       // always persist letter if not default? keep letter always for shareability
       usp.set('letter', activeLetter);
       if (onlyPlayable.checked) usp.set('only', 'playable');
+      if (subFilter && subFilter !== 'all') usp.set('sub', subFilter);
       const qs = usp.toString();
       history.replaceState(null, '', qs ? `${location.pathname}?${qs}` : location.pathname);
     }
@@ -464,6 +520,9 @@
       if (letter === 'ALL' || LETTERS.includes(letter)) activeLetter = letter;
       else activeLetter = 'T';
 
+      const sub = (usp.get('sub') || 'all').toLowerCase();
+      subFilter = SUB_FILTERS.includes(sub) ? sub : 'all';
+
       const rerender = debounce(() => {
         // when user types search, keep letter but search across all
         syncUrl();
@@ -476,6 +535,15 @@
       onlyPlayable.addEventListener('change', () => { syncUrl(); render(); });
       onlyLocal.addEventListener('change', render);
       onlySoft.addEventListener('change', render);
+      // read-only filter UI: switching the chip never touches the network,
+      // it only changes which already-loaded rows are shown (issue#2 rule 8)
+      subFiltersEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-sub]');
+        if (!btn) return;
+        subFilter = btn.dataset.sub;
+        syncUrl();
+        render();
+      });
 
       render();
     }
