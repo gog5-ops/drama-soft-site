@@ -19,6 +19,28 @@
     code { background:#10141d; padding:1px 6px; border-radius:6px; }
     .ok { color:#b7ffd3; }
     .bad { color:#ffb4b4; }
+    .sub-filters { display:flex; flex-wrap:wrap; gap:8px; margin:2px 0 10px; }
+    .sub-chip {
+      appearance:none; cursor:pointer; border:1px solid var(--line); border-radius:999px;
+      padding:7px 10px; background:#10141d; color:var(--muted); font-size:.85rem;
+    }
+    .sub-chip:hover { border-color:var(--accent); }
+    .sub-chip.active { color:var(--accent); border-color:var(--accent); background:#12241b; }
+    .sub-search {
+      display:block; width:100%; box-sizing:border-box; margin:0 0 10px; padding:8px 10px;
+      border-radius:10px; border:1px solid var(--line); background:#0d1119; color:var(--text); font-size:.9rem;
+    }
+    .task-cards { display:flex; flex-direction:column; gap:8px; }
+    .task-card { background:#10141d; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+    .task-card .row1 { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; }
+    .task-card .title { font-weight:600; overflow-wrap:anywhere; }
+    .task-card dl { display:grid; grid-template-columns:5.5em 1fr; gap:3px 10px; margin:8px 0 0; font-size:.83rem; }
+    .task-card dt { color:var(--muted); }
+    .task-card dd { margin:0; overflow-wrap:anywhere; }
+    .state-pending { color:#ffe29a; border-color:#6a5a2f; }
+    .state-leased { color:#9ecbff; border-color:#2f4f6a; }
+    .state-blocked { color:#ffb4b4; border-color:#6a2f2f; }
+    .state-done { color:#b7ffd3; border-color:#2f6a49; }
   </style>
 </head>
 <body>
@@ -40,6 +62,25 @@
     <div class="panel muted">
       说明：点剧库「优先处理」会写入队列；后台 worker 自动做字幕/合集 soft 包并注册到通用播放页。<br>
       当前策略：有本地 ep*.mp4 才处理；soft only（不压 hardsub）；磁盘不足会暂停。
+    </div>
+
+    <h2>字幕任务（只读）</h2>
+    <div class="muted" id="subMeta">加载中…</div>
+    <div class="panel">
+      <div class="sub-filters" id="subFilterChips">
+        <button type="button" class="sub-chip" data-filter="all">全部</button>
+        <button type="button" class="sub-chip" data-filter="pending">待处理</button>
+        <button type="button" class="sub-chip" data-filter="running">处理中</button>
+        <button type="button" class="sub-chip" data-filter="blocked">阻塞</button>
+        <button type="button" class="sub-chip" data-filter="recent">最近完成</button>
+      </div>
+      <input class="sub-search" id="subSearch" type="search" placeholder="按剧名 / slug 搜索…" />
+      <div id="subCounts" class="muted"></div>
+      <div class="task-cards" id="subList"></div>
+    </div>
+    <div class="panel muted">
+      说明：本列表只读，来自真实字幕状态生成的快照（<code>subtitle-tasks.json</code>）；筛选/搜索只是在已加载的数据里过滤，不会入队或修改任何数据。<br>
+      同步只在 <code>build_subtitle_tasks.py</code>（索引/状态刷新链路）里发生，不在页面交互里发生。「最近完成」是 worker 日志的有界最近窗口展示，不作为执行状态的第二权威来源。
     </div>
   </div>
   <script>
@@ -83,7 +124,119 @@
         </tr>`).join('')}
       </tbody></table>`;
     }
+    // Read-only episode-level subtitle task view (issue#2 queue refinement).
+    // subData is fetched once; filter chips / search only slice it in memory —
+    // switching a chip or typing a query never issues a network request.
+    let subData = { tasks: [], recent_complete: [], counts: {} };
+    let subTaskFilter = 'all';
+    let subTaskQuery = '';
+    const SUB_TASK_LABELS = { all: '全部', pending: '待处理', running: '处理中', blocked: '阻塞', recent: '最近完成' };
+    const SUB_STATE_LABELS = { pending: '待处理', leased: '处理中', blocked: '阻塞' };
+    const SUB_STATE_CLASS = { pending: 'state-pending', leased: 'state-leased', blocked: 'state-blocked' };
+
+    function subTaskCount(key, counts, tasksLen){
+      if (key === 'all') return tasksLen;
+      if (key === 'running') return counts.leased || 0;
+      if (key === 'recent') return counts.recent_complete || 0;
+      return counts[key] || 0;
+    }
+
+    function renderSubFilterChips(){
+      const counts = subData.counts || {};
+      const tasksLen = (subData.tasks || []).length;
+      document.querySelectorAll('#subFilterChips button[data-filter]').forEach(btn => {
+        const key = btn.dataset.filter;
+        btn.classList.toggle('active', subTaskFilter === key);
+        btn.textContent = `${SUB_TASK_LABELS[key]} (${subTaskCount(key, counts, tasksLen)})`;
+      });
+    }
+
+    function renderSubTaskCard(t){
+      const canon = t.canonical || {};
+      const stCls = SUB_STATE_CLASS[t.state] || '';
+      const stLabel = SUB_STATE_LABELS[t.state] || esc(t.state || '');
+      const worker = t.worker
+        ? `${esc(t.worker)}${t.lease_age_sec != null ? ` · ${Math.round(t.lease_age_sec)}s` : ''}`
+        : '-';
+      return `<div class="task-card">
+        <div class="row1">
+          <span class="title"><code>${esc(t.slug||'')}</code> · EP${esc(String(t.ep ?? ''))}</span>
+          <span class="tag ${stCls}">${stLabel}</span>
+        </div>
+        <dl>
+          <dt>来源</dt><dd class="muted">${esc(canon.platform||'')} · ${esc(canon.folder||'')}/${esc(canon.file||'')}</dd>
+          <dt>Worker/lease</dt><dd class="muted">${worker}</dd>
+          <dt>尝试次数</dt><dd>${esc(String(t.attempts ?? 0))}</dd>
+          <dt>更新时间</dt><dd class="muted">${esc(t.updated_at || '-')}</dd>
+        </dl>
+      </div>`;
+    }
+
+    function renderSubRecentCard(t){
+      return `<div class="task-card">
+        <div class="row1">
+          <span class="title"><code>${esc(t.slug||'')}</code> · EP${esc(String(t.ep ?? ''))}</span>
+          <span class="tag state-done">已完成</span>
+        </div>
+        <dl>
+          <dt>完成于</dt><dd class="muted">${esc(t.completed_at||'-')}</dd>
+          <dt>字幕行数</dt><dd>${esc(String(t.cues ?? '-'))}</dd>
+        </dl>
+      </div>`;
+    }
+
+    function renderSubTasks(){
+      renderSubFilterChips();
+      const q = (subTaskQuery || '').trim().toLowerCase();
+      const listEl = document.getElementById('subList');
+      let rows, cardFn;
+      if (subTaskFilter === 'recent') {
+        rows = (subData.recent_complete || []).filter(t => !q || (t.slug||'').toLowerCase().includes(q));
+        cardFn = renderSubRecentCard;
+      } else {
+        const stateKey = subTaskFilter === 'running' ? 'leased' : subTaskFilter;
+        rows = (subData.tasks || []).filter(t => {
+          if (subTaskFilter !== 'all' && t.state !== stateKey) return false;
+          if (!q) return true;
+          const canon = t.canonical || {};
+          const hay = `${t.slug||''} ${canon.folder||''} ${canon.file||''}`.toLowerCase();
+          return hay.includes(q);
+        });
+        cardFn = renderSubTaskCard;
+      }
+      listEl.innerHTML = rows.length ? rows.map(cardFn).join('') : '<div class="muted">暂无匹配任务</div>';
+    }
+
+    async function loadSubtitleTasks(){
+      try {
+        const st = await fetch('./subtitle-tasks.json', {cache:'no-store'}).then(r=>r.json());
+        subData = { tasks: st.tasks || [], recent_complete: st.recent_complete || [], counts: st.counts || {} };
+        document.getElementById('subMeta').textContent = `更新于 ${st.generated_at || '-'}`;
+        const c = subData.counts;
+        document.getElementById('subCounts').textContent =
+          `待处理 ${c.pending||0} · 处理中 ${c.leased||0} · 阻塞 ${c.blocked||0} · 最近完成 ${c.recent_complete||0} · 涉及剧集 ${c.titles||0}`;
+        renderSubTasks();
+      } catch (e) {
+        document.getElementById('subMeta').textContent = '字幕任务加载失败: ' + e;
+      }
+    }
+
+    document.getElementById('subFilterChips').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-filter]');
+      if (!btn) return;
+      subTaskFilter = btn.dataset.filter;
+      renderSubTasks();
+    });
+
+    let subSearchTimer = null;
+    document.getElementById('subSearch').addEventListener('input', (e) => {
+      clearTimeout(subSearchTimer);
+      const val = e.target.value;
+      subSearchTimer = setTimeout(() => { subTaskQuery = val; renderSubTasks(); }, 150);
+    });
+
     main().catch(e=>{ document.getElementById('meta').textContent=String(e); });
+    loadSubtitleTasks();
   </script>
 </body>
 </html>
